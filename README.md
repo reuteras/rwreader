@@ -1,5 +1,9 @@
 # rwreader - Readwise Reader TUI
 
+<p align="center">
+  <img src="assets/logo.svg" width="160" alt="rwreader logo">
+</p>
+
 A modern, keyboard-driven terminal user interface (TUI) for [Readwise Reader](https://readwise.io/reader). Built with [Textual](https://github.com/Textualize/textual), `rwreader` lets you efficiently browse, read, and manage your saved articles from the command line.
 
 ## Features

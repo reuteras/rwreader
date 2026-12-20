@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">rwreader</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232838"/>
+      <stop offset="1" stop-color="#151925"/>
+    </linearGradient>
+  </defs>
+  <!-- terminal window -->
+  <rect x="8" y="8" width="240" height="240" rx="36" fill="url(#bg)"/>
+  <rect x="8.75" y="8.75" width="238.5" height="238.5" rx="35.25" fill="none" stroke="#3a4157" stroke-width="1.5"/>
+  <!-- title bar dots -->
+  <circle cx="40" cy="38" r="7" fill="#ff5f57"/>
+  <circle cx="62" cy="38" r="7" fill="#febc2e"/>
+  <circle cx="84" cy="38" r="7" fill="#28c840"/>
+  <line x1="8" y1="62" x2="248" y2="62" stroke="#3a4157" stroke-width="1.5"/>
+  <!-- pane 1: navigation -->
+  <rect x="28" y="80"  width="30" height="9" rx="4.5" fill="#2dd4bf"/>
+  <rect x="28" y="100" width="24" height="9" rx="4.5" fill="#4b5470"/>
+  <rect x="28" y="120" width="28" height="9" rx="4.5" fill="#4b5470"/>
+  <rect x="28" y="140" width="20" height="9" rx="4.5" fill="#4b5470"/>
+  <line x1="70" y1="76" x2="70" y2="228" stroke="#3a4157" stroke-width="1.5"/>
+  <!-- pane 2: article list -->
+  <rect x="80" y="76" width="54" height="30" rx="6" fill="#2dd4bf" fill-opacity="0.18"/>
+  <rect x="86" y="83" width="40" height="7" rx="3.5" fill="#2dd4bf"/>
+  <rect x="86" y="94" width="28" height="5" rx="2.5" fill="#2dd4bf" fill-opacity="0.6"/>
+  <rect x="86" y="116" width="38" height="7" rx="3.5" fill="#6b7591"/>
+  <rect x="86" y="127" width="24" height="5" rx="2.5" fill="#4b5470"/>
+  <rect x="86" y="146" width="34" height="7" rx="3.5" fill="#6b7591"/>
+  <rect x="86" y="157" width="28" height="5" rx="2.5" fill="#4b5470"/>
+  <rect x="86" y="176" width="40" height="7" rx="3.5" fill="#6b7591"/>
+  <rect x="86" y="187" width="20" height="5" rx="2.5" fill="#4b5470"/>
+  <line x1="144" y1="76" x2="144" y2="228" stroke="#3a4157" stroke-width="1.5"/>
+  <!-- pane 3: reading page -->
+  <rect x="156" y="82" width="56" height="10" rx="5" fill="#e6e9f2"/>
+  <rect x="156" y="104" width="72" height="6" rx="3" fill="#9aa3bd"/>
+  <rect x="156" y="118" width="66" height="6" rx="3" fill="#9aa3bd"/>
+  <rect x="156" y="132" width="72" height="6" rx="3" fill="#9aa3bd"/>
+  <rect x="156" y="146" width="48" height="6" rx="3" fill="#9aa3bd"/>
+  <rect x="156" y="166" width="70" height="6" rx="3" fill="#9aa3bd"/>
+  <rect x="156" y="180" width="60" height="6" rx="3" fill="#9aa3bd"/>
+  <!-- block cursor -->
+  <rect x="156" y="196" width="12" height="20" rx="2" fill="#2dd4bf"/>
+  <!-- bookmark ribbon -->
+  <path d="M196 0 H228 V56 L212 44 L196 56 Z" fill="#f5a524"/>
+</svg>
