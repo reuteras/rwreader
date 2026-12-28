@@ -9,6 +9,12 @@ import pytest
 import requests
 
 from rwreader.client import ReadwiseClient, create_readwise_client
+from rwreader.exceptions import (
+    ReadwiseAPIError,
+    ReadwiseAuthenticationError,
+    ReadwiseRateLimitError,
+    ReadwiseServerError,
+)
 from rwreader.index import DocumentIndex
 from rwreader.sync import AdaptivePacer, SyncProgress
 
@@ -422,6 +428,40 @@ class TestReadwiseClient:
             assert article["id"] == "doc_123"
             assert article["html_content"] == "<p>Full HTML content</p>"
             mock_api.get_document_by_id.assert_called_once_with(id="doc_123")
+
+    @pytest.mark.parametrize(
+        ("status_code", "error_type"),
+        [
+            (401, ReadwiseAuthenticationError),
+            (429, ReadwiseRateLimitError),
+            (503, ReadwiseServerError),
+        ],
+    )
+    @patch("rwreader.client.ReadwiseReader")
+    @patch("rwreader.client.requests.get")
+    def test_get_article_http_errors(
+        self,
+        mock_get: Mock,
+        mock_api_class: Mock,
+        mock_document: Mock,
+        status_code: int,
+        error_type: type[ReadwiseAPIError],
+    ) -> None:
+        """HTTP errors fetching content reach the caller with their type."""
+        mock_api_class.return_value.URL_BASE = "https://readwise.io/api/v3"
+        mock_api_class.return_value.get_document_by_id.return_value = mock_document
+        # A real Response, since those are falsy for error statuses
+        response = requests.Response()
+        response.status_code = status_code
+        mock_get.return_value = response
+
+        with patch.dict("os.environ", {}, clear=True):
+            client = ReadwiseClient(token="test_token")
+            with pytest.raises(error_type) as excinfo:
+                client.get_article("doc_123")
+
+        assert excinfo.value.status_code == status_code
+        assert "doc_123" not in client._article_cache
 
     @patch("rwreader.client.ReadwiseReader")
     def test_get_article_from_cache(

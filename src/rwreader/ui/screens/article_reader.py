@@ -109,7 +109,20 @@ class ArticleReaderScreen(Screen):
 
     async def on_mount(self) -> None:
         """Load article content when screen mounts."""
+        self._apply_reading_width()
         self.load_article_content()
+
+    def _apply_reading_width(self) -> None:
+        """Limit the article text to the configured width (0 = full width)."""
+        configuration = getattr(self.app, "configuration", None)
+        width = getattr(configuration, "reading_width", None)
+        if not isinstance(width, int) or width <= 0:
+            return
+        viewer = self.query_one("#article_content", LinkableMarkdownViewer)
+        viewer.styles.align_horizontal = "center"
+        # The configured width is for the text, so add the document's padding
+        document = viewer.document
+        document.styles.max_width = width + document.styles.padding.width
 
     @work(exclusive=True)
     async def load_article_content(self) -> None:
@@ -203,7 +216,9 @@ class ArticleReaderScreen(Screen):
         finally:
             self.is_loading = False
 
-    @work(exclusive=True)
+    # Own worker group: an exclusive worker cancels others in its group, and
+    # load_article_content is still running (marking the article seen).
+    @work(exclusive=True, group="highlights")
     async def fetch_highlights(self, article_id: str) -> None:
         """Fetch highlights for the current article and re-render content.
 

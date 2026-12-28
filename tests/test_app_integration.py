@@ -33,7 +33,6 @@ def app_with_mock_client(monkeypatch: pytest.MonkeyPatch) -> RWReader:
     mock_config = Mock()
     mock_config.token = "test_token_no_real_api"
     mock_config.default_theme = "dark"
-    mock_config.cache_size = 10000
 
     # Create mock client with test data BEFORE app initialization
     mock_client = Mock()

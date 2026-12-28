@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -14,10 +15,6 @@ logger: logging.Logger = logging.getLogger(name=__name__)
 
 # Default configuration content
 DEFAULT_CONFIG = """[general]
-# Size of the cache for storing article metadata
-cache_size = 10000
-# Default theme (dark or light)
-default_theme = "dark"
 # Local SQLite index of document metadata used by overview screens.
 # Set index_enabled = false to disable it entirely.
 index_enabled = true
@@ -25,28 +22,25 @@ index_enabled = true
 
 [readwise]
 # Readwise API token - can use op command for 1Password integration
-token = "your_readwise_token"  # Or use 1Password CLI integration
+# The READWISE_TOKEN environment variable is used if no token is set here
+token = "your_readwise_token"
 
 [display]
-# Display settings
-font_size = "medium"  # small, medium, large
-reading_width = 80    # characters
+# Default theme (dark or light)
+default_theme = "dark"
+# Maximum article text width in characters (0 = use the full window width)
+reading_width = 80
 
 [export]
 # Where files downloaded from article links are stored
 download_folder = "~/Downloads"
-
-[html_redownload]
-# HTML redownload feature settings
-enabled = true
-# Method to use: "direct" (local markdownify) or "service" (external service)
-method = "service"
-# Service URL (only used if method = "service")
-# Set to "https://r.jina.ai/$url" to use Jina API
-service_url = "https://r.jina.ai/$url"
-# Allow saving improved versions as new documents to Readwise
-allow_save_to_readwise = true
 """
+
+
+# Placeholder token written by DEFAULT_CONFIG; treated as "no token configured"
+_PLACEHOLDER_TOKEN = "your_readwise_token"
+
+_DEFAULT_READING_WIDTH = 80
 
 
 def get_conf_value(op_command: str) -> str:
@@ -202,15 +196,11 @@ class Configuration:
         self.config: dict[str, Any] = self.load_config_file(config_file=args.config)
 
         try:
-            # Get Readwise token
-            self.token: str = get_conf_value(
-                op_command=self.config["readwise"].get("token", "")
-            )
+            # Get Readwise token, falling back to the environment
+            self.token: str = get_conf_value(op_command=self._configured_token())
 
             # Get general settings with defaults
             general_config = self.config.get("general", {})
-            self.cache_size: int = general_config.get("cache_size", 10000)
-            self.default_theme: str = general_config.get("default_theme", "dark")
             self.index_enabled: bool = bool(general_config.get("index_enabled", True))
             self.index_path: Path = Path(
                 general_config.get(
@@ -226,22 +216,12 @@ class Configuration:
 
             # Get display settings
             display_config = self.config.get("display", {})
-            self.font_size: str = display_config.get("font_size", "medium")
-            self.reading_width: int = display_config.get("reading_width", 80)
-
-            # Get HTML redownload settings
-            html_redownload_config = self.config.get("html_redownload", {})
-            self.html_redownload_enabled: bool = html_redownload_config.get(
-                "enabled", True
+            # Older config files have default_theme under [general]
+            self.default_theme: str = display_config.get(
+                "default_theme", general_config.get("default_theme", "dark")
             )
-            self.html_redownload_method: str = html_redownload_config.get(
-                "method", "service"
-            )
-            self.html_redownload_service_url: str = html_redownload_config.get(
-                "service_url", "https://r.jina.ai/$url"
-            )
-            self.allow_save_to_readwise: bool = html_redownload_config.get(
-                "allow_save_to_readwise", True
+            self.reading_width: int = display_config.get(
+                "reading_width", _DEFAULT_READING_WIDTH
             )
 
             # Get version
@@ -254,6 +234,19 @@ class Configuration:
             logger.error(msg=f"Error reading configuration: {err}")
             print(f"Error reading configuration: {err}")
             sys.exit(1)
+
+    def _configured_token(self) -> str:
+        """Return the token setting, or READWISE_TOKEN if none is configured.
+
+        Raises:
+            KeyError: If there is no [readwise] section and no environment token
+        """
+        env_token = os.environ.get("READWISE_TOKEN", "").strip()
+        if not env_token:
+            file_token: str = self.config["readwise"].get("token", "")
+            return file_token
+        token: str = self.config.get("readwise", {}).get("token", "")
+        return env_token if token in {"", _PLACEHOLDER_TOKEN} else token
 
     def load_config_file(self, config_file: str) -> dict[str, Any]:
         """Load the configuration from the TOML file.

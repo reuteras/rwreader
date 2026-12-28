@@ -11,8 +11,6 @@ import tomli_w
 from rwreader.config import DEFAULT_CONFIG, Configuration, get_conf_value
 
 # Test constants
-CACHE_SIZE_SMALL = 5000
-CACHE_SIZE_LARGE = 10000
 READING_WIDTH_SMALL = 80
 READING_WIDTH_LARGE = 100
 
@@ -70,14 +68,61 @@ class TestGetConfValue:
 class TestConfiguration:
     """Test cases for Configuration class."""
 
+    @pytest.fixture(autouse=True)
+    def no_env_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Keep a token in the environment from leaking into the tests."""
+        monkeypatch.delenv("READWISE_TOKEN", raising=False)
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ('[display]\ndefault_theme = "light"', "light"),
+            ('[general]\ndefault_theme = "light"', "light"),
+            (
+                '[general]\ndefault_theme = "dark"\n[display]\ndefault_theme = "light"',
+                "light",
+            ),
+        ],
+    )
+    def test_default_theme_sections(
+        self, tmp_path: Path, text: str, expected: str
+    ) -> None:
+        """The theme is read from [display], then from the older [general]."""
+        path = tmp_path / "config.toml"
+        path.write_text(f'[readwise]\ntoken = "t"\n{text}\n')
+        assert Configuration(["--config", str(path)]).default_theme == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("", "env_token"),
+            ("[readwise]", "env_token"),
+            ('[readwise]\ntoken = ""', "env_token"),
+            (DEFAULT_CONFIG, "env_token"),
+            ('[readwise]\ntoken = "file_token"', "file_token"),
+        ],
+    )
+    def test_token_from_environment(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        text: str,
+        expected: str,
+    ) -> None:
+        """READWISE_TOKEN is used only when the file has no real token."""
+        monkeypatch.setenv("READWISE_TOKEN", "env_token")
+        path = tmp_path / "config.toml"
+        path.write_text(text)
+        assert Configuration(["--config", str(path)]).token == expected
+
     @pytest.fixture
     def mock_config_file(self, tmp_path: Path) -> Path:
         """Create a temporary config file for testing."""
         config_path = tmp_path / "test_config.toml"
         config_data = {
-            "general": {"cache_size": CACHE_SIZE_SMALL, "default_theme": "light"},
+            "general": {"default_theme": "light"},
             "readwise": {"token": "test_token_123"},
-            "display": {"font_size": "large", "reading_width": READING_WIDTH_LARGE},
+            "display": {"reading_width": READING_WIDTH_LARGE},
         }
         config_path.write_text(tomli_w.dumps(config_data))
         return config_path
@@ -92,9 +137,7 @@ class TestConfiguration:
         config = Configuration(exec_args=["--config", str(mock_config_file)])
 
         assert config.token == "test_token_123"
-        assert config.cache_size == CACHE_SIZE_SMALL
         assert config.default_theme == "light"
-        assert config.font_size == "large"
         assert config.reading_width == READING_WIDTH_LARGE
         assert config.version == "0.1.1"
 
@@ -117,16 +160,15 @@ class TestConfiguration:
 
         config_path = tmp_path / "test_config_1p.toml"
         config_data = {
-            "general": {"cache_size": CACHE_SIZE_LARGE, "default_theme": "dark"},
+            "general": {"default_theme": "dark"},
             "readwise": {"token": "op read op://vault/item/token"},
-            "display": {"font_size": "medium", "reading_width": READING_WIDTH_SMALL},
+            "display": {"reading_width": READING_WIDTH_SMALL},
         }
         config_path.write_text(tomli_w.dumps(config_data))
 
         config = Configuration(exec_args=["--config", str(config_path)])
 
         assert config.token == "1password_secret_token"
-        assert config.cache_size == CACHE_SIZE_LARGE
 
     @patch("rwreader.config.metadata.version")
     def test_configuration_defaults(
@@ -144,9 +186,7 @@ class TestConfiguration:
         config = Configuration(exec_args=["--config", str(config_path)])
 
         assert config.token == "minimal_token"
-        assert config.cache_size == CACHE_SIZE_LARGE  # Default
         assert config.default_theme == "dark"  # Default
-        assert config.font_size == "medium"  # Default
         assert config.reading_width == READING_WIDTH_SMALL  # Default
         assert config.index_enabled is True  # Default
         assert config.index_path == Path.home() / ".cache" / "rwreader" / "index.db"
@@ -240,8 +280,8 @@ class TestConfiguration:
         """Test handling of missing required token field."""
         mock_version.return_value = "0.1.1"
         config_path = tmp_path / "no_token.toml"
-        config_data = {
-            "general": {"cache_size": 5000},
+        config_data: dict[str, dict[str, str]] = {
+            "general": {},
             # Missing readwise section with token
         }
         config_path.write_text(tomli_w.dumps(config_data))

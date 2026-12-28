@@ -17,6 +17,7 @@ from readwise.model import Document, GetResponse
 
 from .exceptions import (
     ArticleError,
+    ReadwiseAPIError,
     ReadwiseAuthenticationError,
     ReadwiseRateLimitError,
     ReadwiseServerError,
@@ -830,6 +831,7 @@ class ReadwiseClient:
 
         Raises:
             ValueError: If article_id is invalid
+            ReadwiseAPIError: On authentication, rate limit or server errors
         """
         # Validate article_id - must be non-empty string with only safe characters
         if not article_id or not isinstance(article_id, str):
@@ -947,7 +949,10 @@ class ReadwiseClient:
                 except requests.HTTPError as http_err:
                     # Handle critical HTTP errors only
                     status_code = (
-                        http_err.response.status_code if http_err.response else None
+                        http_err.response.status_code
+                        # Response is falsy for 4xx/5xx, so compare with None
+                        if http_err.response is not None
+                        else None
                     )
                     logger.error(msg=f"HTTP error fetching article content: {http_err}")
 
@@ -980,6 +985,11 @@ class ReadwiseClient:
             else:
                 logger.warning(msg=f"No article found with ID {article_id}")
                 return None
+
+        except ReadwiseAPIError as e:
+            # Let the UI say what went wrong instead of "article not found"
+            logger.error(msg=f"API error fetching article {article_id}: {e}")
+            raise
 
         except Exception as e:  # noqa: BLE001 - last-resort fallback to cached article
             logger.error(msg=f"Error fetching article {article_id}: {e}")
