@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aging, Sources and Tags views built on the local index, each row
   drilling into a filtered, read-only article list; `s` triggers a full
   sync so unbrowsed locations (e.g. Archive) are included in the counts
+- `[display] reading_width` now limits the article text width in the reader;
+  set it to `0` to use the full window width
+
+### Removed
+
+- Settings that never had any effect: `cache_size`, `font_size` and the
+  `[html_redownload]` section. They are ignored if still present
 
 ### Fixed
 
@@ -36,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   existing files
 - Saving a link to Readwise from the link list pushed a screen that did not
   exist and could never succeed
+- Opening an article did not mark it as read when the `readwise` CLI was
+  installed
+- `default_theme` under `[display]`, as documented, was ignored; `[general]`
+  still works
+- The documented `READWISE_TOKEN` environment variable was ignored
+- Authentication, rate limit and server errors when opening an article were
+  shown as "Article not found" or as an article without content
 
 ## [0.1.1] - 2024-01-XX
 

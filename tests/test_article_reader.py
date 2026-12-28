@@ -6,6 +6,7 @@ import pytest
 from textual.app import App
 
 from rwreader.ui.screens.article_reader import ArticleReaderScreen
+from rwreader.ui.widgets.linkable_markdown_viewer import LinkableMarkdownViewer
 
 _TWO_PARAGRAPHS = 2
 
@@ -160,3 +161,67 @@ class TestSeenState:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
                 client.mark_seen.assert_not_called()
+
+
+def _reader_app(reading_width: int) -> tuple[App[None], ArticleReaderScreen]:
+    """Build an app whose client serves one never-opened article."""
+    app: App[None] = App()
+    app.configuration = Mock(reading_width=reading_width)  # type: ignore[attr-defined]
+    app.client = Mock()  # type: ignore[attr-defined]
+    app.client.get_article.return_value = {  # type: ignore[attr-defined]
+        "id": "1",
+        "title": "Title",
+        "html_content": f"<p>{'word ' * 100}</p>",
+        "first_opened_at": "",
+    }
+    article = {"id": "1"}
+    return app, ArticleReaderScreen(
+        article=article, article_list=[article], current_index=0, category="inbox"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cli_available", [False, True])
+async def test_opening_marks_seen_while_highlights_load(cli_available: bool) -> None:
+    """Fetching highlights must not cancel marking the article as seen."""
+    app, screen = _reader_app(reading_width=80)
+
+    def mark_seen(client: Mock, article: dict[str, str], seen: bool) -> bool:
+        article["first_opened_at"] = "now"
+        return True
+
+    module = "rwreader.ui.screens.article_reader"
+    with (
+        patch(f"{module}.is_readwise_cli_available", return_value=cli_available),
+        patch(f"{module}.get_highlights_for_document", return_value=[]) as highlights,
+        patch(f"{module}.set_article_seen", side_effect=mark_seen),
+    ):
+        async with app.run_test() as pilot:
+            await app.push_screen(screen)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert screen.article["first_opened_at"] == "now"
+            assert highlights.called is cli_available
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("reading_width", "limited"), [(60, True), (0, False)])
+async def test_reading_width(reading_width: int, limited: bool) -> None:
+    """The article text is limited to reading_width; 0 uses the full width."""
+    app, screen = _reader_app(reading_width=reading_width)
+    with patch(
+        "rwreader.ui.screens.article_reader.is_readwise_cli_available",
+        return_value=False,
+    ):
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.push_screen(screen)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            document = screen.query_one(
+                "#article_content", LinkableMarkdownViewer
+            ).document
+            if limited:
+                assert document.content_size.width == reading_width
+                assert document.region.x > reading_width // 2
+            else:
+                assert document.content_size.width > app.size.width // 2

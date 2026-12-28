@@ -79,9 +79,9 @@ def sample_article_dict() -> dict[str, Any]:
 def sample_config_data() -> dict[str, Any]:
     """Create sample configuration data."""
     return {
-        "general": {"cache_size": 10000, "default_theme": "dark"},
+        "general": {"default_theme": "dark"},
         "readwise": {"token": "test_token_sample"},
-        "display": {"font_size": "medium", "reading_width": 80},
+        "display": {"reading_width": 80},
     }
 
 

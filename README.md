@@ -69,8 +69,6 @@ rwreader
 
 ```toml
 [general]
-# Size of the local cache in bytes (default: 10000)
-cache_size = 10000
 # Local SQLite index of document metadata (default: enabled)
 index_enabled = true
 # index_path = "~/.cache/rwreader/index.db"
@@ -84,10 +82,7 @@ token = "your_token_here"
 # Theme: "dark" or "light" (default: "dark")
 default_theme = "dark"
 
-# Font size: "small", "medium", "large" (default: "medium")
-font_size = "medium"
-
-# Content width in characters (default: 80)
+# Maximum article text width in characters (default: 80, 0 = full window width)
 reading_width = 80
 
 [export]
@@ -113,7 +108,8 @@ op signin my.1password.com user@example.com
 
 ### Environment Variables
 
-You can also set the token via environment variable:
+You can also set the token via environment variable. It is used when the
+configuration file has no token (or still has the placeholder):
 
 ```bash
 export READWISE_TOKEN="your_token_here"
