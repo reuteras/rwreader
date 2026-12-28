@@ -280,7 +280,7 @@ class TestConfiguration:
         """Test handling of missing required token field."""
         mock_version.return_value = "0.1.1"
         config_path = tmp_path / "no_token.toml"
-        config_data = {
+        config_data: dict[str, dict[str, str]] = {
             "general": {},
             # Missing readwise section with token
         }
