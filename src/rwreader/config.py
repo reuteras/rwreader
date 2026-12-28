@@ -243,8 +243,9 @@ class Configuration:
         """
         env_token = os.environ.get("READWISE_TOKEN", "").strip()
         if not env_token:
-            return self.config["readwise"].get("token", "")
-        token = self.config.get("readwise", {}).get("token", "")
+            file_token: str = self.config["readwise"].get("token", "")
+            return file_token
+        token: str = self.config.get("readwise", {}).get("token", "")
         return env_token if token in {"", _PLACEHOLDER_TOKEN} else token
 
     def load_config_file(self, config_file: str) -> dict[str, Any]:
