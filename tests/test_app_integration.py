@@ -7,12 +7,14 @@ import pytest
 from textual.pilot import Pilot
 from textual.widgets import ListView
 
+from rwreader.index import DocumentIndex
 from rwreader.ui.app import RWReader
 from rwreader.ui.screens.article_list import ArticleListScreen
 from rwreader.ui.screens.article_reader import ArticleReaderScreen
 from rwreader.ui.screens.category_list import CategoryListScreen
 from rwreader.ui.screens.extract_screens import ExtractMenuScreen, IndicatorScreen
 from rwreader.ui.screens.help import HelpScreen
+from rwreader.ui.screens.search import SearchScreen
 
 # Constants for category indices (order as rendered by CategoryListScreen)
 CATEGORY_INDEX_INBOX = 0
@@ -730,3 +732,31 @@ async def test_extract_menu_in_reader(app_with_mock_client: RWReader) -> None:
         await pilot.press("escape")
         await pilot.pause()
         assert isinstance(app.screen, ArticleReaderScreen)
+
+
+@pytest.mark.asyncio
+async def test_slash_opens_search(
+    app_with_mock_client: RWReader,
+) -> None:
+    """`/` opens search with an index and only warns without one."""
+    app = app_with_mock_client
+    async with app.run_test() as pilot:
+        await pilot.pause(0.2)
+        await pilot.press("slash")
+        await pilot.pause()
+        assert isinstance(app.screen, CategoryListScreen)
+
+        index = DocumentIndex(":memory:")
+        app.client.index = index
+        for keys in ((), ("enter",), ("enter",)):
+            await pilot.press(*keys)
+            await pilot.pause(0.3)
+            before = app.screen
+            await pilot.press("slash")
+            await pilot.pause()
+            assert isinstance(app.screen, SearchScreen)
+            await pilot.press("q", "escape")
+            await pilot.pause()
+            assert app.screen is before
+        assert isinstance(app.screen, ArticleReaderScreen)
+        index.close()

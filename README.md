@@ -11,6 +11,7 @@ A modern, keyboard-driven terminal user interface (TUI) for [Readwise Reader](ht
 - **Browse Library**: Navigate your entire Readwise Reader library with smooth keyboard controls
 - **Multiple Views**: Organize articles by Inbox, Later, Shortlist, Feed, and Archive categories
 - **Local Index**: A small SQLite index of document metadata (tags, categories, sites, word counts) kept in sync as you browse
+- **Search**: Press `/` to search titles, authors, sites, tags and summaries in the local index
 - **Dashboard**: Library overview, inbox aging, all sources and top tags, each with drill-down into a filtered article list
 - **Read Articles**: Display formatted article content with syntax highlighting
 - **Vim-style Navigation**: Use j/k for navigation, with arrow keys as fallback
@@ -167,6 +168,7 @@ rwreader
 | `c`       | Clear content pane     |
 | `G` / `,` | Refresh all data       |
 | `v`       | Open library dashboard |
+| `/`       | Search the library     |
 | `Space`   | Load more articles     |
 | `q`       | Quit                   |
 

@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aging, Sources and Tags views built on the local index, each row
   drilling into a filtered, read-only article list; `s` triggers a full
   sync so unbrowsed locations (e.g. Archive) are included in the counts
+- Search (`/`): find articles by words in the title, author, site, tags or
+  summary, using the local index
 - `[display] reading_width` now limits the article text width in the reader;
   set it to `0` to use the full window width
 
