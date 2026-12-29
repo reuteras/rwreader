@@ -18,25 +18,33 @@
 ```bash
 src/rwreader/
 ├── main.py                 # Main entry point and CLI setup
-├── config.py              # Configuration handling with 1Password CLI support
-├── client.py              # Readwise API client
-├── cache.py               # Caching functionality
-├── index.py               # Local SQLite index of document metadata
+├── config.py               # Configuration handling with 1Password CLI support
+├── client.py               # Readwise API client with caching
+├── cache.py                # Caching functionality
+├── index.py                # Local SQLite index of document metadata
+├── sync.py                 # Pacing and progress of index syncs
+├── exceptions.py           # API and application errors
 ├── ui/
-│   ├── app.py             # Main TUI application class (1277 lines - core functionality)
-│   ├── screens/           # Modal screens (help, confirmation, dashboard, etc.)
-│   └── widgets/           # Custom UI widgets
+│   ├── app.py              # Application class and global key bindings
+│   ├── styles.tcss         # Stylesheet
+│   ├── screens/            # Category list, article list, reader, dashboard, prompts
+│   └── widgets/            # Markdown viewer with link handling
 └── utils/
     ├── extractors.py          # Links, attachments, code blocks, IOCs, references
+    ├── highlight_manager.py   # Highlights via the readwise CLI
     ├── markdown_converter.py  # Article content formatting
+    ├── moves.py               # Bulk moves and undo
+    ├── tags.py                # Tag editing
     └── ui_helpers.py          # UI utility functions
 ```
 
 ## Key Features
 
-- **Three-pane layout**: Navigation, article list, content viewer
+- **Stacked screens**: Category list, article list, article reader
+- **Search, sorting and tag filtering**: Based on the local index
+- **Bulk moves, undo and tag editing**
 - **Progressive loading**: Initial 20 items with load-more functionality
-- **Article management**: Move between Inbox, Later, Feed, Archive
+- **Article management**: Move between Inbox, Later, Shortlist, Archive
 - **Link extraction**: Extract and interact with article links
 - **Browser integration**: Open articles/links in default browser
 - **1Password CLI support**: Secure token management
@@ -46,7 +54,7 @@ src/rwreader/
 ## Configuration
 
 - **Config file**: `~/.config/rwreader/config.toml`
-- **Main sections**: `[general]`, `[readwise]`, `[display]`
+- **Main sections**: `[general]`, `[readwise]`, `[display]`, `[export]`
 - **1Password integration**: Token can use `op read` commands
 - **Logging**: Located in `~/.cache/rwreader/logs/rwreader.log`
 
@@ -65,20 +73,20 @@ Based on pyproject.toml analysis:
 
 ```bash
 # Linting and formatting (using ruff)
-uv ruff check .                    # Lint code
-uv ruff format .                   # Format code
-uv ruff check --fix .              # Auto-fix linting issues
+uv run ruff check .                    # Lint code
+uv run ruff format .                   # Format code
+uv run ruff check --fix .              # Auto-fix linting issues
 
 # Type checking (mypy is configured)
-mypy src/rwreader/
+uv run mypy src tests
 
-# Run with development dependencies
-uv pip install -e ".[dev]"     # Install in development mode
+# Install with development dependencies
+uv sync
 ```
 
 ### Testing
 
-312 automated tests (pytest) covering client, cache, index, extractors, dashboard, config, and UI. See [TESTING_AUTOMATED.md](TESTING_AUTOMATED.md) for the automated suite and [TESTING.md](TESTING.md) for manual QA scenarios.
+Automated tests (pytest) covering client, cache, index, extractors, dashboard, config, and UI. See [TESTING_AUTOMATED.md](TESTING_AUTOMATED.md) for the automated suite and [TESTING.md](TESTING.md) for manual QA scenarios.
 
 ```bash
 uv run pytest
@@ -88,27 +96,28 @@ uv run pytest
 
 ```bash
 # Install and run
-uv pip install -e .            # Install in editable mode
-rwreader                       # Run the application
+uv sync                        # Install in editable mode
+uv run rwreader                # Run the application
 
 # Development server (Textual has dev tools)
-textual run --dev src/rwreader/main.py    # Run with Textual dev tools
+uv run textual run --dev src/rwreader/main.py    # Run with Textual dev tools
 ```
 
 ## Key Dependencies
 
-- **textual>=8.2.7**: TUI framework
-- **httpx>=0.24.0**: HTTP client
-- **toml>=0.10.2**: Configuration parsing
-- **rich>=13.3.5**: Rich text and formatting
-- **python-dotenv>=1.0.1**: Environment variables
-- **markdownify>=1.1.0**: HTML to Markdown conversion
+- **textual**: TUI framework
+- **httpx2**: HTTP client
+- **requests**: Direct calls to the Readwise API
+- **rich**: Rich text and formatting
+- **python-dotenv**: Environment variables
+- **markdownify**: HTML to Markdown conversion
 - **readwise-api**: Custom Readwise API (from git source)
 
 ## Development Dependencies
 
-- **ruff>=0.9.10**: Linting and formatting
-- **textual-dev>=1.7.0**: Textual development tools
+- **ruff**: Linting and formatting
+- **textual-dev**: Textual development tools
+- **pytest** and **mypy**: Tests and type checking
 
 ## Important Notes for Development
 
@@ -122,25 +131,25 @@ textual run --dev src/rwreader/main.py    # Run with Textual dev tools
 
 ### Key Files to Understand
 
-1. **src/rwreader/ui/app.py**: Core application logic (1277 lines) - main TUI class with all keyboard bindings and UI logic
-2. **src/rwreader/client.py**: API client for Readwise integration
-3. **src/rwreader/config.py**: Configuration management with 1Password CLI support
-4. **src/rwreader/main.py**: Entry point with error handling and logging setup
+1. **src/rwreader/ui/screens/article_list.py**: Article lists: moving, selecting, sorting, filtering
+2. **src/rwreader/ui/screens/article_reader.py**: Reader: content, navigation, highlights
+3. **src/rwreader/client.py**: API client, caching and index sync
+4. **src/rwreader/index.py**: Local index used by search, sorting, filters and the dashboard
+5. **src/rwreader/config.py**: Configuration management with 1Password CLI support
 
 ### Architecture Patterns
 
 - **Progressive loading**: Articles load in batches with "load more" functionality
-- **Three-pane layout**: Navigation → Articles → Content
+- **Stacked screens**: Category list → article list → article reader, each its own Textual screen with its own key bindings
+- **Background work**: API calls run in Textual workers so the UI stays responsive
 - **Event-driven UI**: Textual event handling for keyboard shortcuts
 - **Caching**: Client-side caching for API responses
 - **Error handling**: Comprehensive error handling with user notifications
 
-### Keyboard Shortcuts (from app.py bindings)
+### Keyboard Shortcuts
 
-- Navigation: j/k, tab/shift+tab, F/I/L/A (categories) and J/K up/down for categories
-- Article actions: a/l/i (move), o (open Readwise URL), O (open original source URL), m/M (metadata/maximize)
-- Link actions: ctrl+o/s/l (open/save/readwise links)
-- App controls: ?/h (help), d (dark mode), G/, (refresh), q (quit)
+Defined in `BINDINGS` in `ui/app.py` (global) and in each screen. When changing
+them, also update `ui/screens/help.py` and the tables in README.md.
 
 ### Security Considerations
 
@@ -150,11 +159,11 @@ textual run --dev src/rwreader/main.py    # Run with Textual dev tools
 
 ### Typical Development Workflow
 
-1. **Setup**: `uv pip install -e ".[dev]"`
+1. **Setup**: `uv sync`
 2. **Code**: Edit in src/rwreader/
-3. **Format**: `ruff format .`
-4. **Lint**: `ruff check --fix .`
-5. **Test**: Run application with `rwreader --debug`
-6. **Type check**: `mypy src/rwreader/`
+3. **Format**: `uv run ruff format .`
+4. **Lint**: `uv run ruff check --fix .`
+5. **Test**: `uv run pytest`, and try it with `uv run rwreader --debug`
+6. **Type check**: `uv run mypy src tests` (CI checks both)
 
 This is a well-structured Python TUI application with modern development practices, comprehensive error handling, and a clean architecture suitable for CLI-based article management.

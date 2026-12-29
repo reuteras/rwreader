@@ -11,19 +11,6 @@ from textual.widgets import Markdown, MarkdownViewer
 
 logger: logging.Logger = logging.getLogger(name=__name__)
 
-# Keys allowed in fullscreen mode for navigation
-ALLOW_IN_FULL_SCREEN: list[str] = [
-    "arrow_up",
-    "arrow_down",
-    "page_up",
-    "page_down",
-    "down",
-    "up",
-    "right",
-    "left",
-    "enter",
-]
-
 
 class LinkableMarkdownViewer(MarkdownViewer):
     """An extended MarkdownViewer that allows web links to be clicked or managed."""
