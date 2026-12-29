@@ -13,6 +13,7 @@ A modern, keyboard-driven terminal user interface (TUI) for [Readwise Reader](ht
 - **Local Index**: A small SQLite index of document metadata (tags, categories, sites, word counts) kept in sync as you browse
 - **Search**: Press `/` to search titles, authors, sites, tags and summaries in the local index
 - **Bulk Moves and Undo**: Select articles with `x` and move them together; undo moves with `z`
+- **Sort and Filter**: Sort lists by age or length with `S` and filter them by tag with `t`
 - **Dashboard**: Library overview, inbox aging, all sources and top tags, each with drill-down into a filtered article list
 - **Read Articles**: Display formatted article content with syntax highlighting
 - **Vim-style Navigation**: Use j/k for navigation, with arrow keys as fallback
@@ -150,6 +151,8 @@ rwreader
 | `s` | Move to Shortlist     |
 | `x` | Select for bulk move  |
 | `z` | Undo last move        |
+| `S` | Change sort order     |
+| `t` | Filter list by tag    |
 | `o` | Open in browser       |
 | `m` | Show metadata         |
 | `M` | Maximize content pane |

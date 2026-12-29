@@ -141,7 +141,7 @@ class TestUnreadOnly:
         self, index: DocumentIndex, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Space reads the next page and keeps the highlighted position."""
-        monkeypatch.setattr(article_list, "UNREAD_PAGE_SIZE", 1)
+        monkeypatch.setattr(article_list, "INDEX_PAGE_SIZE", 1)
         app = _HostApp(_client(index))
         async with app.run_test() as pilot:
             screen = await _open(app, pilot, "archive")
