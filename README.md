@@ -122,63 +122,68 @@ rwreader
 
 ## Keyboard Shortcuts
 
-### Navigation
+Press `?` in the app for the full help.
 
-| Key         | Action                                            |
-|-------------|---------------------------------------------------|
-| `j` / `↓`   | Move down in current pane                         |
-| `k` / `↑`   | Move up in current pane                           |
-| `J`         | Next category                                     |
-| `K`         | Previous category                                 |
-| `Tab`       | Focus next pane (Navigation → Articles → Content) |
-| `Shift+Tab` | Focus previous pane                               |
+### Everywhere
 
-### Jump to Category
+| Key                 | Action                 |
+|---------------------|------------------------|
+| `/`                 | Search the library     |
+| `?`                 | Show/hide help         |
+| `d`                 | Toggle dark/light mode |
+| `q`                 | Quit                   |
+| `Esc` / `Backspace` | Go back                |
 
-| Key | Category      |
-|-----|---------------|
-| `I` | Go to Inbox   |
-| `F` | Go to Feed    |
-| `L` | Go to Later   |
-| `A` | Go to Archive |
+### Category List
+
+| Key       | Action                         |
+|-----------|--------------------------------|
+| `j` / `k` | Move down / up (or arrow keys) |
+| `Enter`   | Open category                  |
+| `v`       | Open library dashboard         |
+| `,`       | Refresh                        |
+
+### Article List
+
+| Key       | Action                            |
+|-----------|-----------------------------------|
+| `j` / `k` | Move down / up (or arrow keys)    |
+| `Enter`   | Read article                      |
+| `x`       | Select for bulk moves and tagging |
+| `S`       | Change sort order                 |
+| `t`       | Filter by tag                     |
+| `u`       | Show unread only                  |
+| `Space`   | Load more articles                |
+| `,`       | Refresh                           |
+
+### Article Reader
+
+| Key                 | Action                                                    |
+|---------------------|-----------------------------------------------------------|
+| `j` / `k`           | Scroll down / up                                          |
+| `g` / `G`           | Go to top / bottom                                        |
+| `J` / `K`           | Next / previous article                                   |
+| `Ctrl+J` / `Ctrl+K` | Move to next / previous paragraph                         |
+| `h`                 | Highlight paragraph (needs the `readwise` CLI)            |
+| `Ctrl+L`            | Show links (Enter opens, `S` saves all to Readwise)       |
+| `Ctrl+E`            | Extract links, attachments, code blocks, IOCs, references |
 
 ### Article Actions
 
-| Key | Action                |
-|-----|-----------------------|
-| `a` | Move to Archive       |
-| `l` | Move to Later         |
-| `i` | Move to Inbox         |
-| `s` | Move to Shortlist     |
-| `x` | Select for bulk move  |
-| `z` | Undo last move        |
-| `S` | Change sort order     |
-| `t` | Filter list by tag    |
-| `T` | Edit tags             |
-| `o` | Open in browser       |
-| `m` | Show metadata         |
-| `M` | Maximize content pane |
-| `D` | Delete article        |
+These work in both the article list and the reader.
 
-### Link Management and Extraction
-
-| Key      | Action                                                          |
-|----------|-----------------------------------------------------------------|
-| `Ctrl+L` | Show article links (Enter opens, `S` saves all to Readwise)   |
-| `Ctrl+E` | Extract menu: links, attachments, code blocks, IOCs, references |
-
-### App Controls
-
-| Key       | Action                 |
-|-----------|------------------------|
-| `h` / `?` | Show/hide help         |
-| `d`       | Toggle dark/light mode |
-| `c`       | Clear content pane     |
-| `G` / `,` | Refresh all data       |
-| `v`       | Open library dashboard |
-| `/`       | Search the library     |
-| `Space`   | Load more articles     |
-| `q`       | Quit                   |
+| Key | Action                  |
+|-----|-------------------------|
+| `a` | Move to Archive         |
+| `l` | Move to Later           |
+| `i` | Move to Inbox           |
+| `s` | Move to Shortlist       |
+| `z` | Undo last move          |
+| `T` | Edit tags               |
+| `U` | Toggle read/unread      |
+| `D` | Delete article          |
+| `o` | Open in Readwise Reader |
+| `O` | Open original source    |
 
 ## Development
 
@@ -189,18 +194,14 @@ rwreader
 git clone https://github.com/reuteras/rwreader.git
 cd rwreader
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install with dev dependencies
-pip install -e ".[dev]"
+# Create a virtual environment with dev dependencies
+uv sync
 ```
 
 ### Running Tests
 
 ```bash
-pytest
+uv run pytest
 ```
 
 ### Code Quality
@@ -213,29 +214,32 @@ uv run ruff format .
 uv run ruff check --fix .
 
 # Type checking
-mypy src/rwreader/
+uv run mypy src tests
 ```
 
 ### Running in Development
 
 ```bash
 # Standard mode
-rwreader
+uv run rwreader
 
 # Debug mode with verbose logging
-rwreader --debug
+uv run rwreader --debug
 
 # With specific log level
-rwreader --info
+uv run rwreader --info
 ```
 
 ## Architecture
 
-The application follows a three-pane layout:
+The application shows one screen at a time:
 
-1. **Navigation Pane** (left): Categories with article counts
-2. **Articles Pane** (middle): List of articles in selected category
-3. **Content Pane** (right): Full article content with formatting
+1. **Category List**: Categories with article counts
+2. **Article List**: Articles in the selected category
+3. **Article Reader**: Full article content with formatting
+
+`Enter` goes one level deeper and `Esc` goes back. Search results and dashboard
+rows open as article lists too.
 
 ### Key Components
 
@@ -255,7 +259,7 @@ The application follows a three-pane layout:
 ### "No articles loading"
 
 - Check your internet connection
-- Try `G` to manually refresh
+- Press `,` to refresh
 - Check logs: `rwreader --debug 2>&1 | tail -f ~/.cache/rwreader/logs/rwreader.log`
 
 ### Configuration file not found
