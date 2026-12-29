@@ -1,5 +1,6 @@
 """Tests for ArticleReaderScreen helper methods."""
 
+from importlib.resources import files
 from unittest.mock import Mock, patch
 
 import pytest
@@ -9,6 +10,7 @@ from rwreader.ui.screens.article_reader import ArticleReaderScreen
 from rwreader.ui.widgets.linkable_markdown_viewer import LinkableMarkdownViewer
 
 _TWO_PARAGRAPHS = 2
+_STYLESHEET_MAX_WIDTH = 120
 
 
 class TestParseParagraphs:
@@ -165,7 +167,7 @@ class TestSeenState:
 
 def _reader_app(reading_width: int) -> tuple[App[None], ArticleReaderScreen]:
     """Build an app whose client serves one never-opened article."""
-    app: App[None] = App()
+    app: App[None] = App(css_path=str(files("rwreader.ui") / "styles.tcss"))
     app.configuration = Mock(reading_width=reading_width)  # type: ignore[attr-defined]
     app.client = Mock()  # type: ignore[attr-defined]
     app.client.get_article.return_value = {  # type: ignore[attr-defined]
@@ -213,7 +215,7 @@ async def test_reading_width(reading_width: int, limited: bool) -> None:
         "rwreader.ui.screens.article_reader.is_readwise_cli_available",
         return_value=False,
     ):
-        async with app.run_test(size=(140, 40)) as pilot:
+        async with app.run_test(size=(160, 40)) as pilot:
             await app.push_screen(screen)
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -224,4 +226,5 @@ async def test_reading_width(reading_width: int, limited: bool) -> None:
                 assert document.content_size.width == reading_width
                 assert document.region.x > reading_width // 2
             else:
-                assert document.content_size.width > app.size.width // 2
+                # Wider than the stylesheet's own limit for Markdown
+                assert document.region.width > _STYLESHEET_MAX_WIDTH
