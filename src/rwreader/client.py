@@ -38,6 +38,9 @@ _API_ERRORS: tuple[type[Exception], ...] = (
 _FETCH_ERRORS: tuple[type[Exception], ...] = (*_API_ERRORS, ArticleError)
 
 _MAX_ARTICLE_ID_LENGTH = 100
+
+# Most documents the API accepts in one bulk update
+_BULK_UPDATE_SIZE = 50
 _MIN_FALLBACK_CONTENT = 100
 
 # Shortest pause in fetching articles ahead of time after a rate limit
@@ -1077,6 +1080,91 @@ class ReadwiseClient:
         except requests.RequestException as e:
             logger.error(msg=f"Error moving article {article_id} to shortlist: {e}")
             return False
+
+    def move_articles(self, locations: dict[str, str]) -> tuple[set[str], str | None]:
+        """Move several articles, each to its own location.
+
+        Uses the bulk update endpoint. It doesn't document "shortlist" as a
+        location, so those articles are updated one at a time.
+
+        Args:
+            locations: Article ID to API location (see ``LOCATIONS`` values).
+
+        Returns:
+            IDs of the articles that were moved, and a message if a request
+            failed, in which case the remaining ones were not attempted.
+            Articles rejected individually are only missing from the IDs.
+        """
+        bulk = [i for i in locations if locations[i] != LOCATIONS["shortlist"]]
+        single = [i for i in locations if locations[i] == LOCATIONS["shortlist"]]
+        batches = [
+            bulk[start : start + _BULK_UPDATE_SIZE]
+            for start in range(0, len(bulk), _BULK_UPDATE_SIZE)
+        ] + [[article_id] for article_id in single]
+
+        moved: set[str] = set()
+        error: str | None = None
+        for batch in batches:
+            try:
+                accepted = self._update_locations({i: locations[i] for i in batch})
+            except ReadwiseAPIError as e:
+                error = str(e)
+            except (requests.RequestException, ValueError) as e:
+                error = f"Request failed: {e}"
+            if error is not None:
+                logger.error(f"Error moving {len(batch)} articles: {error}")
+                break
+            for article_id in accepted:
+                self._record_location(article_id, locations[article_id])
+            moved |= accepted
+        if moved:
+            self._invalidate_cache()
+        return moved, error
+
+    def _update_locations(self, locations: dict[str, str]) -> set[str]:
+        """Send one update request and return the IDs that were accepted."""
+        ids = list(locations)
+        if locations[ids[0]] == LOCATIONS["shortlist"]:
+            path = f"update/{ids[0]}/"
+            body: dict[str, Any] = {"location": locations[ids[0]]}
+        else:
+            path = "bulk_update/"
+            body = {"updates": [{"id": i, "location": locations[i]} for i in ids]}
+        response: requests.Response = requests.patch(
+            url=f"{self._api.URL_BASE}/{path}",
+            headers={"Authorization": f"Token {self.token}"},
+            json=body,
+            timeout=self._timeout,
+        )
+        status = response.status_code
+        if status == HTTPStatus.TOO_MANY_REQUESTS:
+            raise ReadwiseRateLimitError()
+        if status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            raise ReadwiseAuthenticationError()
+        if status == HTTPStatus.NOT_FOUND and len(ids) == 1:
+            logger.warning(f"Article {ids[0]} not found when moving it")
+            return set()
+        response.raise_for_status()
+        if "updates" not in body:
+            return set(ids)
+        # 207 means that some articles failed; each has its own result
+        results = response.json().get("results") or []
+        for result in results:
+            if not result.get("success"):
+                logger.warning(f"Could not move article: {result}")
+        if status == HTTPStatus.OK and not results:
+            return set(ids)
+        return {str(r.get("id")) for r in results if r.get("success")} & set(ids)
+
+    def _record_location(self, article_id: str, location: str) -> None:
+        """Update the article cache and local index after a move."""
+        with self._cache_lock:
+            cached = self._article_cache.get(article_id)
+            if cached is not None:
+                cached["archived"] = location == LOCATIONS["archive"]
+                cached["saved_for_later"] = location == LOCATIONS["later"]
+                cached["location"] = location
+        self._index_set_location(article_id, location)
 
     def mark_seen(self, article_id: str, seen: bool = True) -> bool:
         """Mark an article as seen (opened) or unseen in Readwise.

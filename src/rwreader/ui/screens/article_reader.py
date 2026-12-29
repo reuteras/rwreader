@@ -30,6 +30,14 @@ from ...utils.highlight_manager import (
     inject_highlights_into_markdown,
     is_readwise_cli_available,
 )
+from ...utils.moves import (
+    MovedArticle,
+    get_move_history,
+    previous_location,
+    restore_to_list,
+    undo_last_move,
+    undo_message,
+)
 from ...utils.ui_helpers import (
     format_article_content,
     move_article_to_destination,
@@ -55,6 +63,7 @@ class ArticleReaderScreen(Screen):
         Binding("l", "later", "Later"),
         Binding("i", "inbox", "Inbox"),
         Binding("s", "shortlist", "Shortlist"),
+        Binding("z", "undo", "Undo move"),
         Binding("D", "delete", "Delete"),
         Binding("U", "toggle_seen", "Read/Unread"),
         Binding("o", "open_browser", "Open in Browser"),
@@ -76,6 +85,7 @@ class ArticleReaderScreen(Screen):
         article_list: list[dict[str, Any]],
         current_index: int,
         category: str,
+        view: object = None,
         **kwargs: Any,
     ) -> None:
         """Initialize reader with article and navigation context.
@@ -85,6 +95,8 @@ class ArticleReaderScreen(Screen):
             article_list: Full list of articles for navigation
             current_index: Current position in article_list
             category: Category the articles are from
+            view: Identifies the list the articles are from, for undoing moves;
+                defaults to the category
             **kwargs: Additional keyword arguments
         """
         super().__init__(**kwargs)
@@ -92,6 +104,7 @@ class ArticleReaderScreen(Screen):
         self.article_list = article_list
         self.current_index = current_index
         self.category = category
+        self.view = view if view is not None else category
         self.content_markdown = ""
         self.highlights: list[dict[str, Any]] = []
         self._paragraphs: list[str] = []
@@ -533,6 +546,8 @@ class ArticleReaderScreen(Screen):
 
         client = self.app.client
         article_id = str(self.article.get("id"))
+        # Before the move, which updates the location of the cached article
+        previous = previous_location(self.article, self.category)
 
         success, message = move_article_to_destination(
             client=client, article_id=article_id, destination=destination
@@ -545,6 +560,12 @@ class ArticleReaderScreen(Screen):
                     f"Removing article at index {self.current_index} from list of {len(self.article_list)} articles"
                 )
                 removed_article = self.article_list.pop(self.current_index)
+                moved = MovedArticle(
+                    article=removed_article,
+                    index=self.current_index,
+                    previous=previous,
+                )
+                get_move_history(self.app).record([moved], destination, self.view)
                 logger.debug(
                     f"After removal: {len(self.article_list)} articles remaining"
                 )
@@ -565,6 +586,32 @@ class ArticleReaderScreen(Screen):
                 )
         else:
             self.notify(message, severity="error")
+
+    @work(group="move")
+    async def action_undo(self) -> None:
+        """Undo the latest move and show the article again if it was in this list."""
+        client = getattr(self.app, "client", None)
+        if client is None:
+            self.notify("API client not available", severity="error")
+            return
+        history = get_move_history(self.app)
+        try:
+            move, error = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: undo_last_move(client, history)
+            )
+        except Exception as e:  # noqa: BLE001 - keep the TUI running
+            logger.error(f"Error undoing move: {e}")
+            move, error = None, f"Error: {e}"
+        if move is not None:
+            self.notify(undo_message(move), title="Undo")
+            if move.view == self.view:
+                position = restore_to_list(self.article_list, move)
+                if position is not None:
+                    self.current_index = position
+                    self.article = self.article_list[position]
+                    self.refresh_article()
+        if error:
+            self.notify(error, title="Undo", severity="warning")
 
     @work
     async def action_delete(self) -> None:
