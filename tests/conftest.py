@@ -103,3 +103,11 @@ def reset_logging() -> Generator[None, None, None]:
     # Cleanup after test
     for handler in logger.handlers[:]:
         logger.removeHandler(handler)
+
+
+@pytest.fixture(autouse=True)
+def no_prefetch_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Don't make tests wait before the reader fetches the next article."""
+    monkeypatch.setattr(
+        "rwreader.ui.screens.article_reader.PREFETCH_DELAY_SECONDS", 0.0
+    )

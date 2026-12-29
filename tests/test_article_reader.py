@@ -228,3 +228,35 @@ async def test_reading_width(reading_width: int, limited: bool) -> None:
             else:
                 # Wider than the stylesheet's own limit for Markdown
                 assert document.region.width > _STYLESHEET_MAX_WIDTH
+
+
+@pytest.mark.asyncio
+async def test_prefetches_only_the_next_article() -> None:
+    """Showing an article fetches the next one; the last has none to fetch."""
+    app, _ = _reader_app(reading_width=80)
+    articles = [{"id": "1"}, {"id": "2"}]
+    prefetch = app.client.prefetch_article  # type: ignore[attr-defined]
+    app.client.get_article.side_effect = lambda article_id: {  # type: ignore[attr-defined]
+        "id": article_id,
+        "title": article_id,
+        "content": "Body text",
+        "first_opened_at": "x",
+    }
+    screen = ArticleReaderScreen(
+        article=articles[0], article_list=articles, current_index=0, category="inbox"
+    )
+    with patch(
+        "rwreader.ui.screens.article_reader.is_readwise_cli_available",
+        return_value=False,
+    ):
+        async with app.run_test() as pilot:
+            await app.push_screen(screen)
+            await app.workers.wait_for_complete()
+            await app.workers.wait_for_complete()  # the prefetch it started
+            prefetch.assert_called_once_with(article_id="2")
+            await pilot.press("J")
+            await app.workers.wait_for_complete()
+            await app.workers.wait_for_complete()  # the prefetch it started
+            await pilot.pause()
+            assert screen.article["id"] == "2"
+            prefetch.assert_called_once()

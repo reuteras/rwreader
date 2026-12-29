@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[display] reading_width` now limits the article text width in the reader;
   set it to `0` to use the full window width
 
+### Changed
+
+- Opening an article takes one API request instead of two, and the reader
+  fetches the next article in the background so `J` usually opens it at once.
+  This pauses while the library is syncing or after a rate limit
+
 ### Removed
 
 - Settings that never had any effect: `cache_size`, `font_size` and the
@@ -40,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Network errors when opening an article were shown as "Article not found"
 - Downloading a link would fail because the download folder was never read
   from configuration; downloads now run in the background and never overwrite
   existing files

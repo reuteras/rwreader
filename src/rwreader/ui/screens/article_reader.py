@@ -41,6 +41,9 @@ from .link_screens import LinkSelectionScreen
 
 logger = logging.getLogger(__name__)
 
+# How long an article must stay open before the next one is fetched
+PREFETCH_DELAY_SECONDS = 1.0
+
 
 class ArticleReaderScreen(Screen):
     """Screen for reading a single article."""
@@ -190,6 +193,8 @@ class ArticleReaderScreen(Screen):
             content_view.update_content(self._get_display_markdown())
             self._update_position_widget()
 
+            self.prefetch_next_article()
+
             # Fetch highlights in background if CLI is available
             cli_available = is_readwise_cli_available()
             logger.debug(
@@ -219,6 +224,25 @@ class ArticleReaderScreen(Screen):
             content_view.update_content(f"# Error\n\n{e}")
         finally:
             self.is_loading = False
+
+    @work(exclusive=True, group="prefetch")
+    async def prefetch_next_article(self) -> None:
+        """Fetch the next article in the list so that opening it is instant.
+
+        Waits a moment first, so skimming past articles doesn't spend requests.
+        """
+        shown = self.article.get("id")
+        await asyncio.sleep(PREFETCH_DELAY_SECONDS)
+        next_index = self.current_index + 1
+        if self.article.get("id") != shown or next_index >= len(self.article_list):
+            return
+        client = getattr(self.app, "client", None)
+        if client is None:
+            return
+        article_id = str(self.article_list[next_index].get("id"))
+        await asyncio.get_running_loop().run_in_executor(
+            None, lambda: client.prefetch_article(article_id=article_id)
+        )
 
     # Own worker group: an exclusive worker cancels others in its group, and
     # load_article_content is still running (marking the article seen).
