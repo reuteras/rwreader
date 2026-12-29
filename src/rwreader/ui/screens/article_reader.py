@@ -116,12 +116,16 @@ class ArticleReaderScreen(Screen):
         """Limit the article text to the configured width (0 = full width)."""
         configuration = getattr(self.app, "configuration", None)
         width = getattr(configuration, "reading_width", None)
-        if not isinstance(width, int) or width <= 0:
+        if not isinstance(width, int):
             return
         viewer = self.query_one("#article_content", LinkableMarkdownViewer)
         viewer.styles.align_horizontal = "center"
         # The configured width is for the text, so add the document's padding
         document = viewer.document
+        if width <= 0:
+            # Lift the stylesheet's default limit on Markdown widgets
+            document.styles.max_width = "100%"
+            return
         document.styles.max_width = width + document.styles.padding.width
 
     @work(exclusive=True)

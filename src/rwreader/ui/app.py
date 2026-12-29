@@ -16,6 +16,7 @@ from ..config import Configuration
 from ..exceptions import RWReaderError
 from ..index import DocumentIndex
 from .screens.help import HelpScreen
+from .screens.search import SearchScreen
 
 logger: logging.Logger = logging.getLogger(name=__name__)
 
@@ -26,6 +27,7 @@ class RWReader(App[None]):
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         # App controls (screens have their own specific bindings)
         ("?", "toggle_help", "Help"),
+        Binding("slash", "search", "Search", key_display="/"),
         ("d", "toggle_dark", "Toggle dark mode"),
         ("q", "quit", "Quit"),
     ]
@@ -93,6 +95,18 @@ class RWReader(App[None]):
             self.pop_screen()
         else:
             self.push_screen(screen=HelpScreen())
+
+    def action_search(self) -> None:
+        """Open the search prompt over the local index."""
+        index = getattr(getattr(self, "client", None), "index", None)
+        if index is None:
+            self.notify(
+                "Search needs the local index (index_enabled = true)",
+                title="Search",
+                severity="warning",
+            )
+            return
+        self.push_screen(SearchScreen(index=index))
 
     def on_unmount(self) -> None:
         """Clean up resources when the app is closed."""

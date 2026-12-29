@@ -159,3 +159,23 @@ DashboardScreen DataTable {
 DashboardScreen TabbedContent {
     height: 1fr;
 }
+
+/* Search prompt */
+SearchScreen {
+    align: center middle;
+}
+
+SearchScreen #search-container {
+    width: 70%;
+    max-width: 90;
+    height: auto;
+    padding: 1 2;
+    background: $surface;
+    border: round $primary;
+}
+
+SearchScreen #search-status {
+    height: auto;
+    padding: 0 1;
+    color: $text-muted;
+}

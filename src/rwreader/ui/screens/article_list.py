@@ -66,10 +66,10 @@ class ArticleListScreen(Screen):
 
         Args:
             category: Category name (inbox, later, shortlist, feed, archive),
-                or "custom" for a dashboard-provided snapshot list.
+                or "custom" for a snapshot list from the dashboard or a search.
             preset_articles: When given, the list is populated from this
-                snapshot instead of fetching from the API. Used by the
-                dashboard's drill-down views (aging bucket, source, tag).
+                snapshot instead of fetching from the API. Used by search and
+                the dashboard's drill-down views (aging bucket, source, tag).
                 A preset list does not support refresh or load-more, and
                 any successful move always removes the item from view.
             title: Heading override; defaults to ``category`` upper-cased.
@@ -596,7 +596,7 @@ class ArticleListScreen(Screen):
         """Refresh articles."""
         if self.preset_articles is not None:
             self.notify(
-                "Snapshot view — reopen from the dashboard to refresh",
+                "Snapshot view — repeat the search or reopen it to refresh",
                 title="Refresh",
             )
             return

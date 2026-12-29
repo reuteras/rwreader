@@ -13,6 +13,14 @@ Readwise Reader TUI uses a single-window, stack-based navigation:
 2. **Article List** → Select an article to read
 3. **Article Reader** → Read the article with J/K navigation
 
+## Search (/ from any main screen)
+Finds articles containing every word you type, in the title, author, site, tags
+or summary. It uses the local index, so it is instant but only covers synced
+articles; run a full sync from the dashboard (**v**, then **s**) to search
+your whole library.
+- **Enter**: Search and open the matches as an article list
+- **Escape**: Cancel
+
 ## Category List Screen
 - **j / k**: Navigate categories
 - **Enter**: Select category and view articles

@@ -120,6 +120,35 @@ def tag_names(value: Any) -> list[str]:
     return sorted(n for n in names if n)
 
 
+def _match_rank(terms: str, title: str, *others: str) -> int:
+    """Rank a document against search terms; used as an SQL function.
+
+    Done in Python because SQLite's LIKE only ignores case for ASCII, and tags
+    are stored as JSON with other characters escaped.
+
+    Args:
+        terms: Case-folded search terms separated by spaces.
+        title: Document title.
+        *others: Author, site, summary and the JSON list of tags, in that order.
+
+    Returns:
+        2 if every term is in the title, 1 if every term is in some field,
+        otherwise 0.
+    """
+    words = terms.split()
+    folded_title = title.casefold()
+    if all(word in folded_title for word in words):
+        return 2
+    *fields, tags = others
+    try:
+        fields.extend(json.loads(tags or "[]"))
+    except ValueError:
+        logger.debug("Ignoring undecodable tags in search")
+    # Newlines keep a term from matching across two fields
+    text = "\n".join([folded_title, *(field.casefold() for field in fields)])
+    return int(all(word in text for word in words))
+
+
 class DocumentIndex:
     """Thread-safe SQLite-backed index of document metadata."""
 
@@ -135,6 +164,7 @@ class DocumentIndex:
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._conn.create_function("match_rank", -1, _match_rank, deterministic=True)
         with self._lock:
             self._conn.executescript(_CREATE_SQL)
             self._conn.execute(
@@ -444,6 +474,35 @@ class DocumentIndex:
             if limit is not None:
                 results = results[: int(limit)]
         return results
+
+    def search(self, text: str, limit: int) -> tuple[list[dict[str, Any]], int]:
+        """Find documents containing every word of ``text``, ignoring case.
+
+        Looks in the title, author, site, tags and summary. Words may match
+        inside longer words and in different fields. Highlights and notes,
+        which are child documents, are left out.
+
+        Args:
+            text: Search words separated by whitespace.
+            limit: Maximum documents to return.
+
+        Returns:
+            The documents, title matches first and then newest first, and the
+            total number of matches.
+        """
+        terms = " ".join(text.casefold().split())
+        if not terms:
+            return [], 0
+        with self._lock:
+            matches = self._conn.execute(
+                "SELECT id FROM (SELECT id, saved_at, match_rank("
+                "?, title, author, site_name, summary, tags) AS rank "
+                "FROM documents WHERE parent_id = '') "
+                "WHERE rank > 0 ORDER BY rank DESC, saved_at DESC",
+                (terms,),
+            ).fetchall()
+            found = [self.get(row["id"]) for row in matches[:limit]]
+        return [doc for doc in found if doc is not None], len(matches)
 
     def tag_counts(self, location: str | None = None) -> list[tuple[str, int]]:
         """Count documents per tag, most common first.
