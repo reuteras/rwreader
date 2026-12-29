@@ -1,5 +1,6 @@
 """Article list screen for a category."""
 
+import asyncio
 import logging
 import webbrowser
 from typing import Any, ClassVar
@@ -10,6 +11,15 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import Footer, Header, ListItem, ListView, Static
 
+from ...utils.moves import (
+    MovedArticle,
+    get_move_history,
+    move_batch,
+    previous_location,
+    restore_to_list,
+    undo_last_move,
+    undo_message,
+)
 from ...utils.ui_helpers import (
     move_article_to_destination,
     safe_get_article_display_title,
@@ -43,6 +53,8 @@ class ArticleListScreen(Screen):
         Binding("l", "later_article", "Later"),
         Binding("i", "inbox_article", "Inbox"),
         Binding("s", "shortlist_article", "Shortlist"),
+        Binding("x", "toggle_selected", "Select"),
+        Binding("z", "undo", "Undo move"),
         Binding("D", "delete_article", "Delete"),
         Binding("U", "toggle_seen", "Read/Unread"),
         Binding("o", "open_browser", "Open in browser"),
@@ -89,13 +101,30 @@ class ArticleListScreen(Screen):
         self.unread_only = False
         self.unread_limit = UNREAD_PAGE_SIZE
         self.unread_total = 0
+        # IDs of articles picked with x, to be moved together
+        self.selected: set[str] = set()
+        # Moves from a category can be undone into any list of that category,
+        # but a snapshot list is only equal to itself
+        self.view: object = category if preset_articles is None else object()
 
     def _title_text(self) -> str:
         """Return the heading text for the current mode."""
-        base = self.title_override or self.category.upper()
+        text = self.title_override or self.category.upper()
         if self.unread_only:
-            return f"{base} - UNREAD ({len(self.articles)} of {self.unread_total})"
-        return base
+            text += f" - UNREAD ({len(self.articles)} of {self.unread_total})"
+        if self.selected:
+            text += f" - {len(self.selected)} selected"
+        return text
+
+    def _update_title(self) -> None:
+        """Show the current heading, unless the refresh animation owns it."""
+        if not self.is_refreshing:
+            self.query_one("#category_title", Static).update(self._title_text())
+
+    def _row_text(self, article: dict[str, Any]) -> str:
+        """Return the text of an article's row, marked if it is selected."""
+        mark = "✓ " if str(article.get("id")) in self.selected else ""
+        return mark + safe_get_article_display_title(article=article)
 
     def compose(self) -> ComposeResult:
         """Create the article list UI."""
@@ -326,28 +355,33 @@ class ArticleListScreen(Screen):
         # Load again to check if list has changed (server-side cache may have cleared)
         self.load_articles(load_more=False, from_refresh=False, use_retry=False)
 
-    def populate_list(self, keep_cursor: bool | None = None) -> None:
+    def populate_list(
+        self, keep_cursor: bool | None = None, cursor: int | None = None
+    ) -> None:
         """Populate ListView with articles.
 
         Args:
             keep_cursor: Keep the highlighted position instead of jumping to the
                 top. Defaults to on in the unread-only view, which is long and
                 paged, so loading more or returning from the reader keeps place.
+            cursor: Highlight this position instead.
         """
         logger.debug(f"populate_list called with {len(self.articles)} articles")
         list_view = self.query_one("#article_list", ListView)
         if keep_cursor is None:
             keep_cursor = self.unread_only
-        cursor = (list_view.index or 0) if keep_cursor else 0
+        if cursor is None:
+            cursor = (list_view.index or 0) if keep_cursor else 0
 
         # Remove all existing items explicitly to avoid duplicate IDs
         for child in list(list_view.children):
             child.remove()
 
         list_view.clear()
+        self.selected &= {str(article.get("id")) for article in self.articles}
 
         for article in self.articles:
-            display_title = safe_get_article_display_title(article=article)
+            display_title = self._row_text(article)
             logger.debug(f"Adding article to list: {display_title[:50]}")
 
             # Create list item - Don't set explicit ID to avoid duplicate ID issues
@@ -366,8 +400,7 @@ class ArticleListScreen(Screen):
         list_view.focus()
         if len(list_view.children) > 0:
             list_view.index = min(max(cursor, 0), len(list_view.children) - 1)
-        if self.unread_only:
-            self.query_one("#category_title", Static).update(self._title_text())
+        self._update_title()
 
     def action_cursor_down(self) -> None:
         """Move cursor down."""
@@ -404,6 +437,7 @@ class ArticleListScreen(Screen):
                         article_list=list(self.articles),
                         current_index=self.current_index,
                         category=self.category,
+                        view=self.view,
                     ),
                     self._on_reader_dismissed,
                 )
@@ -427,6 +461,7 @@ class ArticleListScreen(Screen):
                         article_list=list(self.articles),
                         current_index=self.current_index,
                         category=self.category,
+                        view=self.view,
                     ),
                     self._on_reader_dismissed,
                 )
@@ -448,11 +483,15 @@ class ArticleListScreen(Screen):
         await self._move_article("shortlist")
 
     async def _move_article(self, destination: str) -> None:
-        """Move the highlighted article to a destination.
+        """Move the selected articles, or else the highlighted one.
 
         Args:
-            destination: Target location (inbox, later, archive)
+            destination: Target location (inbox, later, shortlist, archive)
         """
+        if self.selected:
+            self._move_selected(destination)
+            return
+
         list_view = self.query_one(ListView)
         if not list_view.highlighted_child or list_view.index is None:
             self.notify("No article selected", severity="warning")
@@ -477,10 +516,98 @@ class ArticleListScreen(Screen):
         if success:
             self.notify(message, title="Success")
             if self.category != destination:
+                get_move_history(self.app).record(
+                    [self._moved(article, index)], destination, self.view
+                )
                 self.articles.pop(index)
                 self.populate_list()
         else:
             self.notify(message, severity="error")
+
+    def _moved(self, article: dict[str, Any], index: int) -> MovedArticle:
+        """Describe a listed article for the move history."""
+        return MovedArticle(
+            article=article,
+            index=index,
+            previous=previous_location(article, self.category),
+        )
+
+    @work(group="move")
+    async def _move_selected(self, destination: str) -> None:
+        """Move every selected article; those that fail stay selected."""
+        if self.category == destination:
+            self.notify(f"Already in {destination.capitalize()}", title="Move")
+            return
+        client = getattr(self.app, "client", None)
+        if client is None:
+            self.notify("API client not available", severity="error")
+            return
+        items = [
+            self._moved(article, index)
+            for index, article in enumerate(self.articles)
+            if str(article.get("id")) in self.selected
+        ]
+        self.notify(f"Moving {len(items)} articles...", title="Move")
+        history = get_move_history(self.app)
+        try:
+            moved, error = await asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: move_batch(client, history, items, destination, self.view),
+            )
+        except Exception as e:  # noqa: BLE001 - keep the TUI running
+            logger.error(f"Error moving articles: {e}")
+            self.notify(f"Error: {e}", severity="error")
+            return
+        # By ID, since the list may have changed in the meantime
+        self.articles = [a for a in self.articles if str(a.get("id")) not in moved]
+        self.populate_list(keep_cursor=True)
+        if error:
+            self.notify(
+                f"Moved {len(moved)} of {len(items)}: {error}", severity="error"
+            )
+        else:
+            self.notify(
+                f"Moved {len(moved)} to {destination.capitalize()}. Press z to undo",
+                title="Success",
+            )
+
+    @work(group="move")
+    async def action_undo(self) -> None:
+        """Undo the latest move and show its articles again if they were here."""
+        client = getattr(self.app, "client", None)
+        if client is None:
+            self.notify("API client not available", severity="error")
+            return
+        history = get_move_history(self.app)
+        try:
+            move, error = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: undo_last_move(client, history)
+            )
+        except Exception as e:  # noqa: BLE001 - keep the TUI running
+            logger.error(f"Error undoing move: {e}")
+            move, error = None, f"Error: {e}"
+        if move is not None:
+            if move.view == self.view:
+                position = restore_to_list(self.articles, move)
+                if position is not None:
+                    self.populate_list(cursor=position)
+            self.notify(undo_message(move), title="Undo")
+        if error:
+            self.notify(error, title="Undo", severity="warning")
+
+    def action_toggle_selected(self) -> None:
+        """Select or deselect the highlighted article and go to the next."""
+        list_view = self.query_one(ListView)
+        index = list_view.index
+        if index is None or not (0 <= index < len(self.articles)):
+            return
+        article = self.articles[index]
+        self.selected ^= {str(article.get("id"))}
+        if list_view.highlighted_child is not None:
+            row = list_view.highlighted_child.query_one(Static)
+            row.update(self._row_text(article))
+        self._update_title()
+        list_view.action_cursor_down()
 
     def action_toggle_seen(self) -> None:
         """Toggle the highlighted article between read (seen) and unread."""
@@ -640,7 +767,11 @@ class ArticleListScreen(Screen):
         self.load_articles(load_more=False)
 
     def action_back(self) -> None:
-        """Go back to category list, passing back the current article count."""
+        """Clear the selection, or go back with the current article count."""
+        if self.selected:
+            self.selected.clear()
+            self.populate_list(keep_cursor=True)
+            return
         if self.unread_only:
             # The unread list is not the category total; leave the count alone.
             self.dismiss({"category": self.category})

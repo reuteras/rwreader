@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sync so unbrowsed locations (e.g. Archive) are included in the counts
 - Search (`/`): find articles by words in the title, author, site, tags or
   summary, using the local index
+- Undo moves with `z` in the article list and reader
+- Bulk moves: select articles in a list with `x`, then move them together
 - `[display] reading_width` now limits the article text width in the reader;
   set it to `0` to use the full window width
 

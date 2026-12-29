@@ -50,6 +50,9 @@ Reads from a local index of document metadata, kept up to date as you browse.
 - **l**: Move article to Later
 - **i**: Move article to Inbox
 - **s**: Move article to Shortlist
+- **x**: Select article (or deselect); **a / l / i / s** then move all selected
+  articles at once, while other keys still act on the highlighted one
+- **z**: Undo the last move; press again to undo earlier ones
 - **D**: Delete article (with confirmation)
 - **U**: Toggle read/unread (seen in Readwise)
 - **o**: Open article in Readwise Reader browser
@@ -58,7 +61,7 @@ Reads from a local index of document metadata, kept up to date as you browse.
 - **space**: Load more articles
 - **u**: Toggle unread only (never-opened articles from the local index,
   covering your whole library; **,** fetches the category first)
-- **Escape / Backspace**: Back to category list
+- **Escape / Backspace**: Clear the selection, or go back to category list
 - **h / ?**: Show/hide this help
 - **d**: Toggle dark mode
 - **q**: Quit
@@ -73,6 +76,7 @@ Reads from a local index of document metadata, kept up to date as you browse.
 - **l**: Move article to Later
 - **i**: Move article to Inbox
 - **s**: Move article to Shortlist
+- **z**: Undo the last move and return to that article
 - **D**: Delete article (with confirmation)
 - **U**: Toggle read/unread (seen in Readwise)
 - **o**: Open article in Readwise Reader browser
