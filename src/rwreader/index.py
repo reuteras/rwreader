@@ -305,6 +305,15 @@ class DocumentIndex:
             )
             self._conn.commit()
 
+    def set_tags(self, article_id: str, tags: list[str]) -> None:
+        """Update the stored tags of one document."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE documents SET tags = ?, indexed_at = ? WHERE id = ?",
+                (json.dumps(tag_names(tags)), _now_iso(), article_id),
+            )
+            self._conn.commit()
+
     def set_seen(self, article_id: str, seen: bool) -> None:
         """Record a document being marked seen or unseen.
 

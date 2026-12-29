@@ -175,6 +175,8 @@ class ReadwiseClient:
 
         # Lock for thread-safe cache access
         self._cache_lock = threading.Lock()
+        # Held while tags are read, changed and written back
+        self._tags_lock = threading.Lock()
 
         # Index sync: one at a time, stopped by close()
         self._sync_lock = threading.Lock()
@@ -1128,8 +1130,16 @@ class ReadwiseClient:
             path = f"update/{ids[0]}/"
             body: dict[str, Any] = {"location": locations[ids[0]]}
         else:
-            path = "bulk_update/"
-            body = {"updates": [{"id": i, "location": locations[i]} for i in ids]}
+            return self._bulk_update([{"id": i, "location": locations[i]} for i in ids])
+        response = self._patch(path, body)
+        if response.status_code == HTTPStatus.NOT_FOUND:
+            logger.warning(f"Article {ids[0]} not found when moving it")
+            return set()
+        response.raise_for_status()
+        return set(ids)
+
+    def _patch(self, path: str, body: dict[str, Any]) -> requests.Response:
+        """Send one update request, raising for rate limit and login errors."""
         response: requests.Response = requests.patch(
             url=f"{self._api.URL_BASE}/{path}",
             headers={"Authorization": f"Token {self.token}"},
@@ -1141,20 +1151,101 @@ class ReadwiseClient:
             raise ReadwiseRateLimitError()
         if status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
             raise ReadwiseAuthenticationError()
-        if status == HTTPStatus.NOT_FOUND and len(ids) == 1:
-            logger.warning(f"Article {ids[0]} not found when moving it")
-            return set()
+        return response
+
+    def _bulk_update(self, updates: list[dict[str, Any]]) -> set[str]:
+        """Send one bulk update and return the IDs that were accepted."""
+        ids = {str(update["id"]) for update in updates}
+        response = self._patch("bulk_update/", {"updates": updates})
         response.raise_for_status()
-        if "updates" not in body:
-            return set(ids)
         # 207 means that some articles failed; each has its own result
         results = response.json().get("results") or []
         for result in results:
             if not result.get("success"):
-                logger.warning(f"Could not move article: {result}")
-        if status == HTTPStatus.OK and not results:
-            return set(ids)
-        return {str(r.get("id")) for r in results if r.get("success")} & set(ids)
+                logger.warning(f"Could not update article: {result}")
+        if response.status_code == HTTPStatus.OK and not results:
+            return ids
+        return {str(r.get("id")) for r in results if r.get("success")} & ids
+
+    def edit_tags(
+        self, article_ids: list[str], add: list[str], remove: list[str]
+    ) -> tuple[dict[str, list[str]], str | None]:
+        """Add and remove tags, keeping the other tags the articles have.
+
+        An update replaces all tags of an article, so the current ones are
+        fetched first (one request per article): the ones shown in the app may
+        be outdated, and tags added elsewhere would be lost.
+
+        Args:
+            article_ids: IDs of the articles to change.
+            add: Tags to add, unless present in any letter case.
+            remove: Tags to remove.
+
+        Returns:
+            The new tags by article ID, and a message if a request failed, in
+            which case articles that are missing were not changed.
+        """
+        edited: dict[str, list[str]] = {}
+        error: str | None = None
+        with self._tags_lock:
+            for start in range(0, len(article_ids), _BULK_UPDATE_SIZE):
+                wanted: dict[str, list[str]] = {}
+                changed: list[str] = []
+                try:
+                    for article_id in article_ids[start : start + _BULK_UPDATE_SIZE]:
+                        current = self._current_tags(article_id)
+                        if current is None:
+                            continue
+                        tags = [tag for tag in current if tag not in remove]
+                        present = {tag.casefold() for tag in tags}
+                        tags += [tag for tag in add if tag.casefold() not in present]
+                        wanted[article_id] = sorted(tags)
+                        if set(tags) != set(current):
+                            changed.append(article_id)
+                except (ReadwiseAPIError, requests.RequestException, ValueError) as e:
+                    # Still save the articles before this one
+                    error = str(e)
+                try:
+                    accepted = (
+                        self._bulk_update(
+                            [{"id": i, "tags": wanted[i]} for i in changed]
+                        )
+                        if changed
+                        else set()
+                    )
+                except (ReadwiseAPIError, requests.RequestException, ValueError) as e:
+                    error = str(e)
+                    accepted = set()
+                for article_id, tags in wanted.items():
+                    if article_id in accepted or article_id not in changed:
+                        edited[article_id] = tags
+                        self._record_tags(article_id, tags)
+                if error is not None:
+                    logger.error(f"Error editing tags: {error}")
+                    break
+        if edited:
+            self._invalidate_cache()
+        return edited, error
+
+    def _current_tags(self, article_id: str) -> list[str] | None:
+        """Fetch the tags an article has now, or None if it can't be found."""
+        results = self._get_list({"id": article_id}).get("results") or []
+        if not results or "tags" not in results[0]:
+            logger.warning(f"Could not get the tags of article {article_id}")
+            return None
+        return tag_names(results[0]["tags"])
+
+    def _record_tags(self, article_id: str, tags: list[str]) -> None:
+        """Update the article cache and local index after a tag change."""
+        with self._cache_lock:
+            cached = self._article_cache.get(article_id)
+            if cached is not None:
+                cached["tags"] = tags
+        if self.index is not None:
+            try:
+                self.index.set_tags(article_id, tags)
+            except Exception as e:  # noqa: BLE001 - index is best-effort, never break the API path
+                logger.warning(f"Failed to update tags in index: {e}")
 
     def _record_location(self, article_id: str, location: str) -> None:
         """Update the article cache and local index after a move."""

@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sync so unbrowsed locations (e.g. Archive) are included in the counts
 - Search (`/`): find articles by words in the title, author, site, tags or
   summary, using the local index
+- Add, remove and create tags with `T`, for one article or all selected ones
 - Sort article lists by age or length with `S`, and filter them by tag with `t`
 - Undo moves with `z` in the article list and reader
 - Bulk moves: select articles in a list with `x`, then move them together

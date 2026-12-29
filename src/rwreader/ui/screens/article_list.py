@@ -23,6 +23,7 @@ from ...utils.moves import (
     undo_last_move,
     undo_message,
 )
+from ...utils.tags import edit_tags
 from ...utils.ui_helpers import (
     move_article_to_destination,
     safe_get_article_display_title,
@@ -70,6 +71,7 @@ class ArticleListScreen(Screen):
         Binding("u", "toggle_unread", "Unread only"),
         Binding("S", "cycle_sort", "Sort"),
         Binding("t", "filter_tag", "Tag"),
+        Binding("T", "edit_tags", "Edit tags"),
     ]
 
     def __init__(
@@ -470,6 +472,7 @@ class ArticleListScreen(Screen):
         """Handle result from ArticleReaderScreen dismiss, updating article list immediately."""
         if result and "articles" in result:
             self.articles = result["articles"]
+            self._drop_untagged()
             self.populate_list()
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
@@ -657,6 +660,40 @@ class ArticleListScreen(Screen):
                 item.article for item in move.items if item not in shown
             ]
         return restore_to_list(self.articles, Move(items=shown, view=move.view))
+
+    def _drop_untagged(self) -> None:
+        """Take out articles that no longer pass the tag filter."""
+        hidden = [a for a in self.articles if not self._has_tag(a)]
+        if not hidden:
+            return
+        self.articles = [a for a in self.articles if self._has_tag(a)]
+        if self.preset_articles is not None:
+            self._filtered_out += hidden
+        else:
+            self.index_total = max(self.index_total - len(hidden), 0)
+
+    @work(group="edit-tags")
+    async def action_edit_tags(self) -> None:
+        """Edit tags of the selected articles, or else the highlighted one."""
+        index = self.query_one(ListView).index
+        if self.selected:
+            targets = [a for a in self.articles if str(a.get("id")) in self.selected]
+        elif index is not None and 0 <= index < len(self.articles):
+            targets = [self.articles[index]]
+        else:
+            self.notify("No article selected", severity="warning")
+            return
+        updated = await edit_tags(self, targets, self.articles)
+        if updated:
+            # Those that failed stay selected
+            self.selected -= updated
+            # The list may have been loaded again in the meantime
+            tags = {str(a.get("id")): a.get("tags") for a in targets}
+            for article in self.articles:
+                if str(article.get("id")) in updated:
+                    article["tags"] = tags[str(article.get("id"))]
+            self._drop_untagged()
+            self.populate_list(keep_cursor=True)
 
     def _has_tag(self, article: dict[str, Any]) -> bool:
         """Whether an article passes the tag filter."""

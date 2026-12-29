@@ -62,6 +62,8 @@ Reads from a local index of document metadata, kept up to date as you browse.
 - **u**: Toggle unread only (never-opened articles from the local index,
   covering your whole library; **,** fetches the category first)
 - **S**: Change sort order: newest, oldest, shortest or longest first
+- **T**: Edit tags of the highlighted article, or of all selected ones: type to
+  find or create a tag, **Enter** adds or removes it, **Ctrl+S** saves
 - **t**: Show only articles with a tag; type to find it, or pick
   "All articles" to remove the filter. Like **u**, sorting and filtering
   cover every synced article in the category
@@ -82,6 +84,7 @@ Reads from a local index of document metadata, kept up to date as you browse.
 - **s**: Move article to Shortlist
 - **z**: Undo the last move and return to that article
 - **D**: Delete article (with confirmation)
+- **T**: Edit tags
 - **U**: Toggle read/unread (seen in Readwise)
 - **o**: Open article in Readwise Reader browser
 - **O**: Open original source URL in browser
