@@ -5,7 +5,7 @@ import logging
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any, cast
@@ -38,6 +38,10 @@ _API_ERRORS: tuple[type[Exception], ...] = (
 _FETCH_ERRORS: tuple[type[Exception], ...] = (*_API_ERRORS, ArticleError)
 
 _MAX_ARTICLE_ID_LENGTH = 100
+_MIN_FALLBACK_CONTENT = 100
+
+# Shortest pause in fetching articles ahead of time after a rate limit
+_PREFETCH_PAUSE_SECONDS = 60.0
 
 # Consecutive network/server failures tolerated by the index sync before it
 # gives up (rate limits never count; they just slow the sync down).
@@ -59,44 +63,41 @@ def _str_attr(document: Any, name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _handle_api_error(error: Exception, article_id: str) -> None:
-    """Handle API errors and raise appropriate exceptions."""
-    error_msg = str(error).lower()
-    if (
-        "401" in error_msg
-        or "unauthorized" in error_msg
-        or "authentication" in error_msg
-    ):
-        raise ReadwiseAuthenticationError(
-            f"Authentication failed getting article {article_id}: {error}"
-        ) from error
-    if "429" in error_msg or "rate limit" in error_msg:
-        raise ReadwiseRateLimitError(
-            f"Rate limit exceeded getting article {article_id}: {error}"
-        ) from error
-    if (
-        "500" in error_msg
-        or "502" in error_msg
-        or "503" in error_msg
-        or "server error" in error_msg
-    ):
-        raise ReadwiseServerError(
-            f"Readwise server error getting article {article_id}: {error}"
-        ) from error
+def _article_content(raw: dict[str, Any]) -> dict[str, str]:
+    """Pick the best content field from a document as returned by the API.
 
+    Args:
+        raw: Document from a ``/list/`` response.
 
-def _extract_article_content(
-    document: Document, article: dict[str, Any]
-) -> dict[str, Any]:
-    """Extract content from document and update article dict."""
-    content_fields = ["content", "html_content", "summary", "excerpt", "text"]
-    for field in content_fields:
-        if hasattr(document, field):
-            value = getattr(document, field)
-            if value:
-                article[field] = value
-                break
-    return article
+    Returns:
+        ``html_content`` or ``content`` mapped to the text, or an empty dict.
+    """
+    for field in ("html_content", "full_html"):
+        if raw.get(field):
+            return {"html_content": raw[field]}
+    for field in (
+        "content",
+        "text",
+        "article_text",
+        "full_text",
+        "html",
+        "document",
+        "body",
+        "article_content",
+    ):
+        if isinstance(raw.get(field), str) and raw[field]:
+            return {"content": raw[field]}
+    # Last resort: the longest text field, if long enough to be worth showing
+    longest = max(
+        (
+            value
+            for field, value in raw.items()
+            if isinstance(value, str) and field not in {"id", "title", "url"}
+        ),
+        key=len,
+        default="",
+    )
+    return {"content": longest} if len(longest) > _MIN_FALLBACK_CONTENT else {}
 
 
 # Retry configuration for handling server-side caching
@@ -152,6 +153,13 @@ class ReadwiseClient:
 
         # Cache for individual articles
         self._article_cache: dict[str, dict[str, Any]] = {}
+
+        # Articles being fetched, so opening one that is already being
+        # prefetched waits for that request instead of sending another
+        self._article_requests: dict[str, Future[dict[str, Any] | None]] = {}
+
+        # No prefetching until this time.monotonic() value; set on rate limits
+        self._prefetch_paused_until = 0.0
 
         # Cache expiry time (1 hour)
         self._cache_expiry = 3600
@@ -311,14 +319,14 @@ class ReadwiseClient:
         except Exception as e:  # noqa: BLE001 - index is best-effort, never break the API path
             logger.warning(f"Failed to update location in local index: {e}")
 
-    def _fetch_list_page(self, params: dict[str, Any]) -> GetResponse:
-        """Fetch one page of the document list.
+    def _get_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Send one request to the document list endpoint.
 
         Args:
             params: Query parameters for ``/list/``.
 
         Returns:
-            The parsed page, including ``next_page_cursor``.
+            The decoded JSON response.
 
         Raises:
             ReadwiseRateLimitError: On 429, with ``retry_after`` from the header.
@@ -334,9 +342,11 @@ class ReadwiseClient:
         status = response.status_code
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             header = response.headers.get("Retry-After", "")
-            raise ReadwiseRateLimitError(
-                retry_after=int(header) if header.isdigit() else None
+            retry_after = int(header) if header.isdigit() else None
+            self._prefetch_paused_until = time.monotonic() + max(
+                _PREFETCH_PAUSE_SECONDS, float(retry_after or 0)
             )
+            raise ReadwiseRateLimitError(retry_after=retry_after)
         if status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
             raise ReadwiseAuthenticationError()
         if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
@@ -344,7 +354,12 @@ class ReadwiseClient:
                 f"Server error listing documents: {status}", status_code=status
             )
         response.raise_for_status()
-        return GetResponse(**response.json())
+        data: dict[str, Any] = response.json()
+        return data
+
+    def _fetch_list_page(self, params: dict[str, Any]) -> GetResponse:
+        """Fetch and parse one page of the document list; see ``_get_list``."""
+        return GetResponse(**self._get_list(params))
 
     @staticmethod
     def _new_sync_state(index: DocumentIndex, full: bool) -> dict[str, Any]:
@@ -820,8 +835,8 @@ class ReadwiseClient:
                     f"Failed to convert document to dictionary: {e}"
                 ) from e
 
-    def get_article(self, article_id: str) -> dict[str, Any] | None:  # noqa: PLR0912, PLR0915
-        """Get full article content with enhanced debugging.
+    def get_article(self, article_id: str) -> dict[str, Any] | None:
+        """Get an article including its full content.
 
         Args:
             article_id: ID of the article to retrieve
@@ -831,7 +846,8 @@ class ReadwiseClient:
 
         Raises:
             ValueError: If article_id is invalid
-            ReadwiseAPIError: On authentication, rate limit or server errors
+            ReadwiseAPIError: On authentication, rate limit, server or network
+                errors
         """
         # Validate article_id - must be non-empty string with only safe characters
         if not article_id or not isinstance(article_id, str):
@@ -844,165 +860,68 @@ class ReadwiseClient:
         if not all(c.isalnum() or c in "-_" for c in article_id):
             raise ValueError("article_id contains invalid characters")
 
-        # First, check if full article (with content) is in cache
         with self._cache_lock:
-            if article_id in self._article_cache:
-                cached_article = self._article_cache[article_id]
-                # Check if the article in cache has content or html_content
-                if cached_article.get("content") or cached_article.get("html_content"):
-                    return cached_article
+            cached = self._article_cache.get(article_id)
+            if cached and (cached.get("content") or cached.get("html_content")):
+                return cached
+            pending = self._article_requests.get(article_id)
+            if pending is None:
+                request: Future[dict[str, Any] | None] = Future()
+                self._article_requests[article_id] = request
+        if pending is not None:
+            return pending.result()
 
         try:
-            # Get document by ID first without html content
-            document: Document | None = None
-            try:
-                document = self._api.get_document_by_id(id=article_id)
-            except _API_ERRORS as doc_error:
-                logger.error(msg=f"Error getting document by ID: {doc_error}")
-                _handle_api_error(doc_error, article_id)
+            article = self._fetch_article(article_id)
+        except BaseException as e:
+            with self._cache_lock:
+                del self._article_requests[article_id]
+            request.set_exception(e)
+            raise
+        with self._cache_lock:
+            if article is not None:
+                self._article_cache[article_id] = article
+            del self._article_requests[article_id]
+        request.set_result(article)
+        return article
 
-            if document:
-                # Create base article dict from the document
-                article: dict[str, Any] = self._convert_document_to_dict(document)
-
-                try:
-                    # Make a direct API call with withHtmlContent
-                    params: dict[str, str] = {
-                        "id": article_id,
-                        "withHtmlContent": "true",
-                    }
-                    response: requests.Response = requests.get(
-                        url=f"{self._api.URL_BASE}/list/",
-                        headers={"Authorization": f"Token {self.token}"},
-                        params=params,
-                        timeout=self._timeout,
-                    )
-                    response.raise_for_status()
-                    data = response.json()
-
-                    if data.get("count", 0) > 0 and data.get("results", []):
-                        first_result = data["results"][0]
-
-                        # Try to get content from various fields
-                        content_found = False
-
-                        # Check for HTML content first
-                        if first_result.get("html_content"):
-                            article["html_content"] = first_result["html_content"]
-                            content_found = True
-                        elif first_result.get("full_html"):
-                            article["html_content"] = first_result["full_html"]
-                            content_found = True
-                        elif first_result.get("content"):
-                            article["content"] = first_result["content"]
-                            content_found = True
-
-                        # If no standard content fields found, try other potential fields
-                        if not content_found:
-                            for field in [
-                                "text",
-                                "article_text",
-                                "full_text",
-                                "html",
-                                "document",
-                                "body",
-                                "article_content",
-                            ]:
-                                if (
-                                    first_result.get(field)
-                                    and isinstance(first_result[field], str)
-                                    and len(first_result[field]) > 0
-                                ):
-                                    article["content"] = first_result[field]
-                                    content_found = True
-                                    break
-
-                            # Last resort: try to get content from any large string field
-                            if not content_found:
-                                # Find the largest string field that might contain content
-                                largest_field = None
-                                largest_size: int = 0
-                                for field, value in first_result.items():
-                                    if (
-                                        isinstance(value, str)
-                                        and len(value) > largest_size
-                                        and field not in ["id", "title", "url"]
-                                    ):
-                                        largest_size = len(value)
-                                        largest_field = field
-
-                                if (
-                                    largest_field and largest_size > 100  # noqa: PLR2004
-                                ):  # Only use if reasonably large
-                                    article["content"] = first_result[largest_field]
-                                    content_found = True
-
-                    # If we still don't have content, try a desperate measure: raw content from document
-                    if (
-                        not article.get("html_content")
-                        and not article.get("content")
-                        and hasattr(document, "content")
-                        and document.content
-                    ):
-                        article["content"] = document.content
-
-                except requests.HTTPError as http_err:
-                    # Handle critical HTTP errors only
-                    status_code = (
-                        http_err.response.status_code
-                        # Response is falsy for 4xx/5xx, so compare with None
-                        if http_err.response is not None
-                        else None
-                    )
-                    logger.error(msg=f"HTTP error fetching article content: {http_err}")
-
-                    if status_code == 401:  # noqa: PLR2004
-                        raise ReadwiseAuthenticationError(
-                            f"Authentication failed getting content for {article_id}"
-                        ) from http_err
-                    elif status_code == 429:  # noqa: PLR2004
-                        raise ReadwiseRateLimitError(
-                            f"Rate limit exceeded fetching content for {article_id}"
-                        ) from http_err
-                    elif status_code and status_code >= 500:  # noqa: PLR2004
-                        raise ReadwiseServerError(
-                            f"Server error fetching content for {article_id}",
-                            status_code=status_code,
-                        ) from http_err
-                    # For 404 and other errors, try to use content from original document as fallback
-                    elif hasattr(document, "content") and document.content:
-                        article["content"] = document.content
-                except (requests.RequestException, ValueError) as e:
-                    logger.error(msg=f"Error fetching HTML content: {e}")
-                    # Try to use any content from the original document as fallback
-                    if hasattr(document, "content") and document.content:
-                        article["content"] = document.content
-
-                # Store in cache
-                with self._cache_lock:
-                    self._article_cache[article_id] = article
-                return article
-            else:
-                logger.warning(msg=f"No article found with ID {article_id}")
-                return None
-
+    def _fetch_article(self, article_id: str) -> dict[str, Any] | None:
+        """Fetch an article's metadata and content in a single request."""
+        try:
+            data = self._get_list({"id": article_id, "withHtmlContent": "true"})
         except ReadwiseAPIError as e:
-            # Let the UI say what went wrong instead of "article not found"
             logger.error(msg=f"API error fetching article {article_id}: {e}")
             raise
-
-        except Exception as e:  # noqa: BLE001 - last-resort fallback to cached article
+        except (requests.RequestException, ValueError) as e:
             logger.error(msg=f"Error fetching article {article_id}: {e}")
+            raise ReadwiseAPIError(f"Could not fetch the article: {e}") from e
 
-            # Return what we have in cache even if incomplete
-            with self._cache_lock:
-                if article_id in self._article_cache:
-                    logger.warning(
-                        msg=f"Returning cached article for {article_id} without full content"
-                    )
-                    return self._article_cache[article_id]
-
+        results = data.get("results") or []
+        if not results:
+            logger.warning(msg=f"No article found with ID {article_id}")
             return None
+        raw = results[0]
+        # Not validated like Document, so an unexpected field can't block reading
+        document = SimpleNamespace(**(dict.fromkeys(Document.model_fields) | raw))
+        return self._convert_document_to_dict(document) | _article_content(raw)
+
+    def prefetch_article(self, article_id: str) -> None:
+        """Fetch an article into the cache ahead of time, if there is room for it.
+
+        Does nothing while a sync is using the rate limit or for a while after
+        the limit was hit. Errors are only logged: opening the article fetches
+        it again and reports them.
+
+        Args:
+            article_id: ID of the article likely to be opened next
+        """
+        if self._sync_lock.locked() or time.monotonic() < self._prefetch_paused_until:
+            logger.debug(f"Skipping prefetch of {article_id}")
+            return
+        try:
+            self.get_article(article_id)
+        except Exception as e:  # noqa: BLE001 - best effort, must not disturb reading
+            logger.debug(f"Prefetch of {article_id} failed: {e}")
 
     def move_to_inbox(self, article_id: str) -> bool:
         """Move article to Inbox.

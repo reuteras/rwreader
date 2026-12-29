@@ -1,14 +1,16 @@
 """Tests for the client module."""
 
 import datetime
+import threading
 import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
 import pytest
 import requests
 
-from rwreader.client import ReadwiseClient, create_readwise_client
+from rwreader.client import ReadwiseClient, _article_content, create_readwise_client
 from rwreader.exceptions import (
     ReadwiseAPIError,
     ReadwiseAuthenticationError,
@@ -401,33 +403,136 @@ class TestReadwiseClient:
             assert article_dict["read"] is True
 
     @patch("rwreader.client.ReadwiseReader")
-    @patch("requests.get")
-    def test_get_article(
-        self, mock_get: Mock, mock_api_class: Mock, mock_document: Mock
-    ) -> None:
-        """Test getting a single article by ID."""
+    @patch("rwreader.client.requests.get")
+    def test_get_article(self, mock_get: Mock, mock_api_class: Mock) -> None:
+        """Metadata and content come from a single request, then the cache."""
+        page = _list_page(["doc_123"], cursor=None)
+        page.json.return_value["results"][0].update(
+            html_content="<p>Full HTML content</p>",
+            tags={"python": {"name": "python", "type": "manual", "created": 1}},
+        )
+        mock_get.return_value = page
+
         with patch.dict("os.environ", {}, clear=True):
-            mock_api = Mock()
-            mock_api_class.return_value = mock_api
-            mock_api.URL_BASE = "https://readwise.io/api/v3"
-            mock_api.get_document_by_id.return_value = mock_document
-
-            # Mock the requests.get call for HTML content
-            mock_response = Mock()
-            mock_response.json.return_value = {
-                "count": 1,
-                "results": [{"html_content": "<p>Full HTML content</p>"}],
-            }
-            mock_response.raise_for_status = Mock()
-            mock_get.return_value = mock_response
-
             client = ReadwiseClient(token="test_token")
             article = client.get_article("doc_123")
 
             assert article is not None
             assert article["id"] == "doc_123"
+            assert article["title"] == "Doc doc_123"
+            assert article["tags"] == ["python"]
             assert article["html_content"] == "<p>Full HTML content</p>"
-            mock_api.get_document_by_id.assert_called_once_with(id="doc_123")
+            assert client.get_article("doc_123") is article
+
+        mock_get.assert_called_once()
+        assert mock_get.call_args.kwargs["params"] == {
+            "id": "doc_123",
+            "withHtmlContent": "true",
+        }
+        mock_api_class.return_value.get_document_by_id.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (
+                {"html_content": "<p>a</p>", "content": "b"},
+                {"html_content": "<p>a</p>"},
+            ),
+            ({"html_content": "", "content": "b"}, {"content": "b"}),
+            ({"summary": "s" * 101, "title": "t" * 200}, {"content": "s" * 101}),
+            ({"summary": "short"}, {}),
+        ],
+    )
+    def test_article_content(
+        self, raw: dict[str, str], expected: dict[str, str]
+    ) -> None:
+        """HTML is preferred, then text, then a long enough other field."""
+        assert _article_content(raw) == expected
+
+    @patch("rwreader.client.ReadwiseReader")
+    @patch("rwreader.client.requests.get")
+    def test_get_article_tolerates_missing_fields(
+        self, mock_get: Mock, mock_api_class: Mock
+    ) -> None:
+        """Metadata missing from the response doesn't block reading."""
+        mock_get.return_value = Mock(status_code=200, headers={})
+        mock_get.return_value.json.return_value = {
+            "results": [{"id": "1", "html_content": "<p>x</p>"}]
+        }
+        with patch.dict("os.environ", {}, clear=True):
+            article = ReadwiseClient(token="test_token").get_article("1")
+        assert article is not None
+        assert article["title"] == "Untitled"
+        assert article["html_content"] == "<p>x</p>"
+
+    @patch("rwreader.client.ReadwiseReader")
+    @patch("rwreader.client.requests.get")
+    def test_get_article_missing_or_unreachable(
+        self, mock_get: Mock, mock_api_class: Mock
+    ) -> None:
+        """An unknown ID gives None; a network failure is an error."""
+        with patch.dict("os.environ", {}, clear=True):
+            client = ReadwiseClient(token="test_token")
+            mock_get.return_value = _list_page([], cursor=None)
+            assert client.get_article("gone") is None
+            mock_get.side_effect = requests.ConnectionError("offline")
+            with pytest.raises(ReadwiseAPIError, match="offline"):
+                client.get_article("doc_123")
+            assert client._article_requests == {}
+
+    @patch("rwreader.client.ReadwiseReader")
+    @patch("rwreader.client.requests.get")
+    def test_opening_during_prefetch_shares_the_request(
+        self, mock_get: Mock, mock_api_class: Mock
+    ) -> None:
+        """Opening an article being prefetched waits for that request."""
+        started, release = threading.Event(), threading.Event()
+        page = _list_page(["doc_123"], cursor=None)
+        page.json.return_value["results"][0]["html_content"] = "<p>x</p>"
+
+        def slow_get(**_: object) -> Mock:
+            started.set()
+            assert release.wait(TIMEOUT_SECONDS)
+            return page
+
+        mock_get.side_effect = slow_get
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            client = ReadwiseClient(token="test_token")
+            prefetch = pool.submit(client.prefetch_article, "doc_123")
+            assert started.wait(TIMEOUT_SECONDS)
+            opened = pool.submit(client.get_article, "doc_123")
+            time.sleep(0.05)
+            assert not opened.done()
+            release.set()
+            prefetch.result(TIMEOUT_SECONDS)
+            article = opened.result(TIMEOUT_SECONDS)
+        assert article is not None
+        assert article["id"] == "doc_123"
+        mock_get.assert_called_once()
+
+    @patch("rwreader.client.ReadwiseReader")
+    @patch("rwreader.client.requests.get")
+    def test_prefetch_pauses(self, mock_get: Mock, mock_api_class: Mock) -> None:
+        """Prefetch swallows errors and waits out rate limits and syncs."""
+        with patch.dict("os.environ", {}, clear=True):
+            client = ReadwiseClient(token="test_token")
+            with client._sync_lock:
+                client.prefetch_article("1")
+            mock_get.assert_not_called()
+
+            mock_get.return_value = Mock(status_code=429, headers={"Retry-After": "90"})
+            client.prefetch_article("1")
+            client.prefetch_article("2")
+            mock_get.assert_called_once()
+
+            with patch(
+                "rwreader.client.time.monotonic", return_value=time.monotonic() + 91
+            ):
+                client.prefetch_article("2")
+        assert mock_get.call_count == ARTICLE_COUNT_2
 
     @pytest.mark.parametrize(
         ("status_code", "error_type"),
@@ -443,13 +548,10 @@ class TestReadwiseClient:
         self,
         mock_get: Mock,
         mock_api_class: Mock,
-        mock_document: Mock,
         status_code: int,
         error_type: type[ReadwiseAPIError],
     ) -> None:
-        """HTTP errors fetching content reach the caller with their type."""
-        mock_api_class.return_value.URL_BASE = "https://readwise.io/api/v3"
-        mock_api_class.return_value.get_document_by_id.return_value = mock_document
+        """HTTP errors reach the caller with their type."""
         # A real Response, since those are falsy for error statuses
         response = requests.Response()
         response.status_code = status_code
@@ -464,9 +566,8 @@ class TestReadwiseClient:
         assert "doc_123" not in client._article_cache
 
     @patch("rwreader.client.ReadwiseReader")
-    def test_get_article_from_cache(
-        self, mock_api_class: Mock, mock_document: Mock
-    ) -> None:
+    @patch("rwreader.client.requests.get")
+    def test_get_article_from_cache(self, mock_get: Mock, mock_api_class: Mock) -> None:
         """Test getting article from cache."""
         with patch.dict("os.environ", {}, clear=True):
             mock_api = Mock()
@@ -487,7 +588,7 @@ class TestReadwiseClient:
             assert article["id"] == "cached_123"
             assert article["title"] == "Cached Article"
             # Should not call API
-            mock_api.get_document_by_id.assert_not_called()
+            mock_get.assert_not_called()
 
     @patch("rwreader.client.readwise.update_document_location")
     @patch("rwreader.client.ReadwiseReader")
