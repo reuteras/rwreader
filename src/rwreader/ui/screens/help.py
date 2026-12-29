@@ -126,7 +126,6 @@ and are marked inline with ⟦…⟧.  To remove a highlight, use the Readwise w
 
 ## About
 Readwise Reader TUI is a terminal user interface for accessing your Readwise Reader library.
-Version 2.0 - Single-window navigation model.
 """
 
 
