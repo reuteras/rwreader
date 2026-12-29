@@ -179,3 +179,22 @@ SearchScreen #search-status {
     padding: 0 1;
     color: $text-muted;
 }
+
+/* Tag filter prompt */
+TagFilterScreen {
+    align: center middle;
+}
+
+TagFilterScreen #tag-container {
+    width: 60%;
+    max-width: 60;
+    height: auto;
+    padding: 1 2;
+    background: $surface;
+    border: round $primary;
+}
+
+TagFilterScreen #tag-list {
+    height: auto;
+    max-height: 15;
+}

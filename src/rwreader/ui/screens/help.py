@@ -61,6 +61,10 @@ Reads from a local index of document metadata, kept up to date as you browse.
 - **space**: Load more articles
 - **u**: Toggle unread only (never-opened articles from the local index,
   covering your whole library; **,** fetches the category first)
+- **S**: Change sort order: newest, oldest, shortest or longest first
+- **t**: Show only articles with a tag; type to find it, or pick
+  "All articles" to remove the filter. Like **u**, sorting and filtering
+  cover every synced article in the category
 - **Escape / Backspace**: Clear the selection, or go back to category list
 - **h / ?**: Show/hide this help
 - **d**: Toggle dark mode

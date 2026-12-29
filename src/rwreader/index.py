@@ -462,7 +462,10 @@ class DocumentIndex:
         sql = "SELECT * FROM documents"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
-        sql += f" ORDER BY {order_by} {'DESC' if descending else 'ASC'}"
+        # Documents of unknown length go last in either direction
+        unknown_last = "word_count = 0, " if order_by == "word_count" else ""
+        direction = "DESC" if descending else "ASC"
+        sql += f" ORDER BY {unknown_last}{order_by} {direction}"
         if limit is not None and tag is None:
             sql += " LIMIT ?"
             params.append(int(limit))

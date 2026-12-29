@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sync so unbrowsed locations (e.g. Archive) are included in the counts
 - Search (`/`): find articles by words in the title, author, site, tags or
   summary, using the local index
+- Sort article lists by age or length with `S`, and filter them by tag with `t`
 - Undo moves with `z` in the article list and reader
 - Bulk moves: select articles in a list with `x`, then move them together
 - `[display] reading_width` now limits the article text width in the reader;
@@ -48,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Turning on the unread-only view while a list was still loading could show all
+  articles
 - Network errors when opening an article were shown as "Article not found"
 - Downloading a link would fail because the download folder was never read
   from configuration; downloads now run in the background and never overwrite

@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import webbrowser
+from collections import Counter
 from typing import Any, ClassVar
 
 from textual import work
@@ -11,7 +12,9 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import Footer, Header, ListItem, ListView, Static
 
+from ...client import LOCATIONS
 from ...utils.moves import (
+    Move,
     MovedArticle,
     get_move_history,
     move_batch,
@@ -29,17 +32,17 @@ from ...utils.ui_helpers import (
 
 logger = logging.getLogger(__name__)
 
-# Index location names for the categories that support the unread-only view.
-# Feed is always unread-only and "custom" is a dashboard snapshot.
-_INDEX_LOCATIONS: dict[str, str] = {
-    "inbox": "new",
-    "later": "later",
-    "shortlist": "shortlist",
-    "archive": "archive",
-}
+# Sort orders, cycled with S: label, index column, descending. The first is the
+# normal order; in a snapshot list that is the order it was opened with.
+_SORTS: tuple[tuple[str, str, bool], ...] = (
+    ("newest first", "saved_at", True),
+    ("oldest first", "saved_at", False),
+    ("shortest first", "word_count", False),
+    ("longest first", "word_count", True),
+)
 
-# Rows read from the index per page in the unread-only view
-UNREAD_PAGE_SIZE = 100
+# Articles added per page to a list read from the index
+INDEX_PAGE_SIZE = 100
 
 
 class ArticleListScreen(Screen):
@@ -65,6 +68,8 @@ class ArticleListScreen(Screen):
         Binding("h", "help", "Help"),
         Binding("space", "load_more", "Load more"),
         Binding("u", "toggle_unread", "Unread only"),
+        Binding("S", "cycle_sort", "Sort"),
+        Binding("t", "filter_tag", "Tag"),
     ]
 
     def __init__(
@@ -96,22 +101,44 @@ class ArticleListScreen(Screen):
         self.initial_page_size = 20
         self.is_refreshing = False
         self.refresh_animation_step = 0
-        # Unread-only view: read from the local index (whole library) instead
-        # of the API, which for archive only covers recent documents.
+        # Sorted, tag-filtered and unread-only views are read from the local
+        # index (whole library) instead of the API, which returns a page at a
+        # time and for archive only covers recent documents.
         self.unread_only = False
-        self.unread_limit = UNREAD_PAGE_SIZE
-        self.unread_total = 0
+        self.sort = 0
+        self.tag: str | None = None
+        self.index_limit = INDEX_PAGE_SIZE
+        self.index_total = 0
+        # Snapshot lists are sorted and filtered here instead
+        self._snapshot_order = {
+            str(article.get("id")): position
+            for position, article in enumerate(preset_articles or [])
+        }
+        self._filtered_out: list[dict[str, Any]] = []
         # IDs of articles picked with x, to be moved together
         self.selected: set[str] = set()
         # Moves from a category can be undone into any list of that category,
         # but a snapshot list is only equal to itself
         self.view: object = category if preset_articles is None else object()
 
+    @property
+    def from_index(self) -> bool:
+        """Whether the list is read from the local index instead of the API."""
+        return self.preset_articles is None and bool(
+            self.unread_only or self.sort or self.tag
+        )
+
     def _title_text(self) -> str:
         """Return the heading text for the current mode."""
         text = self.title_override or self.category.upper()
+        if self.tag:
+            text += f" - #{self.tag}"
+        if self.sort:
+            text += f" - {_SORTS[self.sort][0]}"
         if self.unread_only:
-            text += f" - UNREAD ({len(self.articles)} of {self.unread_total})"
+            text += " - UNREAD"
+        if self.from_index:
+            text += f" ({len(self.articles)} of {self.index_total})"
         if self.selected:
             text += f" - {len(self.selected)} selected"
         return text
@@ -196,7 +223,7 @@ class ArticleListScreen(Screen):
         title.update(self._title_text())
 
     @work(exclusive=False, thread=True)
-    async def load_articles(  # noqa: PLR0912
+    async def load_articles(  # noqa: PLR0912, PLR0915
         self,
         load_more: bool = False,
         from_refresh: bool = False,
@@ -222,8 +249,8 @@ class ArticleListScreen(Screen):
                 self.app.call_from_thread(self._stop_refresh_animation)
             return
 
-        if self.unread_only:
-            self._load_unread_from_index(sync=from_refresh)
+        if self.from_index:
+            self._load_from_index(sync=from_refresh)
             return
 
         try:
@@ -292,6 +319,11 @@ class ArticleListScreen(Screen):
                     limit=limit,
                 )
 
+            if self.from_index:
+                # Sorted or filtered while the request was running
+                self._load_from_index(sync=False)
+                return
+
             # Populate the list (must be called from main thread)
             self.app.call_from_thread(self.populate_list)
 
@@ -312,8 +344,8 @@ class ArticleListScreen(Screen):
             if from_refresh:
                 self.app.call_from_thread(self._stop_refresh_animation)
 
-    def _load_unread_from_index(self, sync: bool) -> None:
-        """Load never-opened documents for this category from the local index.
+    def _load_from_index(self, sync: bool) -> None:
+        """Load this category from the local index, as sorted and filtered.
 
         Runs in the ``load_articles`` worker thread.
 
@@ -329,25 +361,47 @@ class ArticleListScreen(Screen):
                     "inbox": client.get_inbox,
                     "later": client.get_later,
                     "shortlist": client.get_shortlist,
+                    "feed": client.get_feed,
                     "archive": client.get_archive,
                 }
                 fetchers[self.category](refresh=True)
-            location = _INDEX_LOCATIONS[self.category]
-            index = client.index
-            counts = index.count_by_location(unread_only=True)
-            self.unread_total = counts.get(location, 0)
-            self.articles = index.query(
-                location=location, unread_only=True, limit=self.unread_limit
-            )
+            view = None
+            # Again if the user changed the view during the query
+            while view != self._index_view():
+                view = self._index_view()
+                articles = self._query_index(self.tag)
+            self.index_total = len(articles)
+            self.articles = articles[: self.index_limit]
             self.app.call_from_thread(self.populate_list)
         except Exception as e:  # noqa: BLE001 - keep the TUI running
-            logger.error(f"Error loading unread articles: {e}")
+            logger.error(f"Error loading articles from index: {e}")
             self.app.call_from_thread(
                 self.notify, f"Error loading articles: {e}", severity="error"
             )
         finally:
             if sync:
                 self.app.call_from_thread(self._stop_refresh_animation)
+
+    def _index_view(self) -> tuple[Any, ...]:
+        """Return everything that decides what is read from the index."""
+        return (self.unread_only, self.tag, self.sort, self.index_limit)
+
+    def _query_index(self, tag: str | None) -> list[dict[str, Any]]:
+        """Return this category's articles from the index, in the current order.
+
+        Args:
+            tag: Only articles with this tag, or None for all.
+        """
+        client = getattr(self.app, "client")  # noqa: B009 - App has no typed client
+        _, column, descending = _SORTS[self.sort]
+        articles: list[dict[str, Any]] = client.index.query(
+            location=LOCATIONS[self.category],
+            unread_only=self.unread_only or self.category == "feed",
+            tag=tag,
+            order_by=column,
+            descending=descending,
+        )
+        return articles
 
     def _verify_articles(self) -> None:
         """Background verification of article list after initial load."""
@@ -362,14 +416,14 @@ class ArticleListScreen(Screen):
 
         Args:
             keep_cursor: Keep the highlighted position instead of jumping to the
-                top. Defaults to on in the unread-only view, which is long and
-                paged, so loading more or returning from the reader keeps place.
+                top. Defaults to on for lists read from the index, which are
+                long and paged, so loading more or returning from the reader keeps place.
             cursor: Highlight this position instead.
         """
         logger.debug(f"populate_list called with {len(self.articles)} articles")
         list_view = self.query_one("#article_list", ListView)
         if keep_cursor is None:
-            keep_cursor = self.unread_only
+            keep_cursor = self.from_index
         if cursor is None:
             cursor = (list_view.index or 0) if keep_cursor else 0
 
@@ -588,12 +642,25 @@ class ArticleListScreen(Screen):
             move, error = None, f"Error: {e}"
         if move is not None:
             if move.view == self.view:
-                position = restore_to_list(self.articles, move)
+                position = self._restore(move)
                 if position is not None:
                     self.populate_list(cursor=position)
             self.notify(undo_message(move), title="Undo")
         if error:
             self.notify(error, title="Undo", severity="warning")
+
+    def _restore(self, move: Move) -> int | None:
+        """Put articles back after an undo, unless the tag filter hides them."""
+        shown = [item for item in move.items if self._has_tag(item.article)]
+        if self.preset_articles is not None:
+            self._filtered_out += [
+                item.article for item in move.items if item not in shown
+            ]
+        return restore_to_list(self.articles, Move(items=shown, view=move.view))
+
+    def _has_tag(self, article: dict[str, Any]) -> bool:
+        """Whether an article passes the tag filter."""
+        return not self.tag or self.tag in (article.get("tags") or [])
 
     def action_toggle_selected(self) -> None:
         """Select or deselect the highlighted article and go to the next."""
@@ -631,7 +698,7 @@ class ArticleListScreen(Screen):
         # Lists that only show unread articles drop it once it is read
         if seen and (self.unread_only or self.category == "feed"):
             self.articles.pop(index)
-            self.unread_total = max(self.unread_total - 1, 0)
+            self.index_total = max(self.index_total - 1, 0)
             self.populate_list(keep_cursor=True)
 
     @work
@@ -736,16 +803,16 @@ class ArticleListScreen(Screen):
         if self.preset_articles is not None:
             self.notify("Not applicable in this view", title="Load more")
             return
-        if self.unread_only:
-            if len(self.articles) >= self.unread_total:
-                self.notify("All unread articles loaded", title="Load more")
+        if self.from_index:
+            if len(self.articles) >= self.index_total:
+                self.notify("All articles loaded", title="Load more")
                 return
-            self.unread_limit += UNREAD_PAGE_SIZE
+            self.index_limit += INDEX_PAGE_SIZE
         self.load_articles(load_more=True)
 
     def action_toggle_unread(self) -> None:
         """Toggle showing only never-opened articles, read from the local index."""
-        if self.preset_articles is not None or self.category not in _INDEX_LOCATIONS:
+        if self.preset_articles is not None or self.category == "feed":
             message = (
                 "Feed already shows unread articles only"
                 if self.category == "feed"
@@ -753,18 +820,90 @@ class ArticleListScreen(Screen):
             )
             self.notify(message, title="Unread only")
             return
-        client = getattr(self.app, "client", None)
-        if getattr(client, "index", None) is None:
-            self.notify(
-                "Unread-only view needs the local index (index_enabled = true)",
-                severity="warning",
-            )
+        if not self._index_available("Unread only"):
             return
         self.unread_only = not self.unread_only
-        self.unread_limit = UNREAD_PAGE_SIZE
+        self._show_view()
+
+    def action_cycle_sort(self) -> None:
+        """Switch to the next sort order."""
+        if not self._index_available("Sort"):
+            return
+        self.sort = (self.sort + 1) % len(_SORTS)
+        self._show_view()
+
+    @work(exclusive=True, group="tag-filter")
+    async def action_filter_tag(self) -> None:
+        """Ask for a tag and show only articles that have it."""
+        if not self._index_available("Tag"):
+            return
+        if self.preset_articles is not None:
+            articles = self.articles + self._filtered_out
+        else:
+            articles = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: self._query_index(None)
+            )
+        counts = Counter(tag for a in articles for tag in a.get("tags") or [])
+        if not counts and not self.tag:
+            self.notify("No tagged articles in this list", title="Tag")
+            return
+        from .tag_filter import TagFilterScreen  # noqa: PLC0415
+
+        tags = sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold()))
+        picked = await self.app.push_screen_wait(
+            TagFilterScreen(tags=tags, filtered=self.tag is not None)
+        )
+        if picked is not None:
+            self.tag = picked or None
+            self._show_view()
+
+    def _index_available(self, feature: str) -> bool:
+        """Check for the local index, which only snapshot lists do without."""
+        if self.preset_articles is not None:
+            return True
+        index = getattr(getattr(self.app, "client", None), "index", None)
+        if index is None:
+            self.notify(
+                "This needs the local index (index_enabled = true)",
+                title=feature,
+                severity="warning",
+            )
+            return False
+        if index.last_sync is None and not self.from_index:
+            self.notify(
+                "Only articles you have browsed are included until you run a "
+                "full sync from the dashboard (v, then s)",
+                title=feature,
+            )
+        return True
+
+    def _show_view(self) -> None:
+        """Show the list again from the top after changing sort or filters."""
+        if self.preset_articles is not None:
+            self._arrange_snapshot()
+            self.populate_list(cursor=0)
+            return
+        self.index_limit = INDEX_PAGE_SIZE
         self.query_one("#article_list", ListView).index = 0
-        self.query_one("#category_title", Static).update(self._title_text())
+        self._update_title()
         self.load_articles(load_more=False)
+
+    def _arrange_snapshot(self) -> None:
+        """Sort and filter a snapshot list, which has all its articles here."""
+        articles = self.articles + self._filtered_out
+        articles.sort(key=lambda a: self._snapshot_order.get(str(a.get("id")), 0))
+        if self.sort:
+            _, column, descending = _SORTS[self.sort]
+            if column == "word_count":
+                # Unknown lengths last, as in the index
+                sign = -1 if descending else 1
+                articles.sort(
+                    key=lambda a: (not a.get(column), sign * (a.get(column) or 0))
+                )
+            else:
+                articles.sort(key=lambda a: a.get(column) or "", reverse=descending)
+        self.articles = [a for a in articles if self._has_tag(a)]
+        self._filtered_out = [a for a in articles if not self._has_tag(a)]
 
     def action_back(self) -> None:
         """Clear the selection, or go back with the current article count."""
@@ -772,8 +911,8 @@ class ArticleListScreen(Screen):
             self.selected.clear()
             self.populate_list(keep_cursor=True)
             return
-        if self.unread_only:
-            # The unread list is not the category total; leave the count alone.
+        if self.from_index:
+            # A list from the index is not the category total; leave the count alone.
             self.dismiss({"category": self.category})
             return
         self.dismiss({"category": self.category, "count": len(self.articles)})
