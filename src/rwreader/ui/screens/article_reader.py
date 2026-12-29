@@ -38,6 +38,7 @@ from ...utils.moves import (
     undo_last_move,
     undo_message,
 )
+from ...utils.tags import edit_tags
 from ...utils.ui_helpers import (
     format_article_content,
     move_article_to_destination,
@@ -66,6 +67,7 @@ class ArticleReaderScreen(Screen):
         Binding("z", "undo", "Undo move"),
         Binding("D", "delete", "Delete"),
         Binding("U", "toggle_seen", "Read/Unread"),
+        Binding("T", "edit_tags", "Edit tags"),
         Binding("o", "open_browser", "Open in Browser"),
         Binding("O", "open_source_browser", "Open Source URL"),
         Binding("ctrl+l", "show_links", "Links"),
@@ -533,6 +535,28 @@ class ArticleReaderScreen(Screen):
             self.notify(message, title="Success")
         else:
             self.notify(message, severity="error")
+
+    @work(group="edit-tags")
+    async def action_edit_tags(self) -> None:
+        """Edit the tags of the current article."""
+        article, listed = self.article, self._listed_article()
+        updated = await edit_tags(self, [listed], [article])
+        if not updated:
+            return
+        article["tags"] = listed["tags"]
+        if self.article is not article or not self.content_markdown:
+            return  # another article is shown by now
+        markdown = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: format_article_content(article=article)
+        )
+        if self.article is article:
+            self.content_markdown = markdown
+            paragraphs = self._parse_paragraphs(markdown)
+            # The line with the tags may start or stop counting as a paragraph
+            shift = len(paragraphs) - len(self._paragraphs)
+            self._cursor = max(self._cursor + shift, 0) if paragraphs else -1
+            self._paragraphs = paragraphs
+            self._update_display()
 
     async def _move_article(self, destination: str) -> None:
         """Move the current article to a destination.

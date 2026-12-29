@@ -181,11 +181,11 @@ SearchScreen #search-status {
 }
 
 /* Tag filter prompt */
-TagFilterScreen {
+TagFilterScreen, TagEditScreen {
     align: center middle;
 }
 
-TagFilterScreen #tag-container {
+TagFilterScreen #tag-container, TagEditScreen #tag-container {
     width: 60%;
     max-width: 60;
     height: auto;
@@ -194,7 +194,7 @@ TagFilterScreen #tag-container {
     border: round $primary;
 }
 
-TagFilterScreen #tag-list {
+TagFilterScreen #tag-list, TagEditScreen #tag-list {
     height: auto;
     max-height: 15;
 }
