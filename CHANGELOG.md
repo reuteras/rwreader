@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+Changes since 0.1.3.
+
 ### Added
 
 - Shortlist as a fifth location: browse it from the category list and move
@@ -36,9 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bulk moves: select articles in a list with `x`, then move them together
 - `[display] reading_width` now limits the article text width in the reader;
   set it to `0` to use the full window width
+- Unread-only view (`u`) in the article list, covering the whole synced library
+- Toggle an article between read and unread with `U`; opening an article marks
+  it as read in Readwise
+- Highlight the current paragraph with `h` in the reader and show existing
+  highlights; requires the `readwise` CLI
+- Open the original source URL with `O`
+- Support for Python 3.14 and 3.15
 
 ### Changed
 
+- The configuration file moved from `~/.rwreader.toml` to
+  `~/.config/rwreader/config.toml`, and logs to `~/.cache/rwreader/logs`. The
+  app tells you how to move an existing configuration file
+- Article text is limited to 80 characters by default; see `reading_width`
+- Python 3.11.5 or later is required
 - Opening an article takes one API request instead of two, and the reader
   fetches the next article in the background so `J` usually opens it at once.
   This pauses while the library is syncing or after a rate limit
@@ -50,8 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Turning on the unread-only view while a list was still loading could show all
-  articles
+- Lists could show outdated articles after changing view
+- The documented installation with `pip` gave an app that crashed at startup; the
+  README now uses `uv`
 - Network errors when opening an article were shown as "Article not found"
 - Downloading a link would fail because the download folder was never read
   from configuration; downloads now run in the background and never overwrite
@@ -173,9 +190,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Planned Features
 
-- Search functionality
-- Tagging and filtering
-- Batch operations (move multiple articles)
-- Sync status indicators
 - Custom color schemes
 - Plugin system for extending functionality

@@ -29,23 +29,20 @@ A modern, keyboard-driven terminal user interface (TUI) for [Readwise Reader](ht
 
 ### Prerequisites
 
+- [uv](https://docs.astral.sh/uv/)
 - Python 3.11.5+
 - Readwise Reader account with API token
 - (Optional) [1Password CLI](https://developer.1password.com/docs/cli) for secure credential management
 
-### Install from PyPI
+### Install
 
 ```bash
-pip install rwreader
+uv tool install git+https://github.com/reuteras/rwreader
 ```
 
-### Install from source
-
-```bash
-git clone https://github.com/reuteras/rwreader.git
-cd rwreader
-pip install -e .
-```
+Upgrade with `uv tool upgrade rwreader`. Installing with `pip` doesn't work,
+because `rwreader` needs a [fork of readwise-api](https://github.com/reuteras/readwise-api)
+that isn't on PyPI.
 
 ## Quick Start
 
